@@ -112,9 +112,9 @@ until oc get argocd openshift-gitops -n openshift-gitops >/dev/null 2>&1; do sle
 **Architecture des nœuds** : l'image Keycloak doit exister pour l'architecture des nœuds de
 travail. Depuis décembre 2026, elle est construite pour `amd64` et `arm64` (le sandbox `nn97p` a
 des nœuds Graviton `arm64`) ; sur une autre architecture, la reconstruire (guide, étape 7, avec
-`--platform`). L'opérateur Grafana communautaire n'est annoncé que pour `amd64` : sur un cluster
-`arm64`, ne pas synchroniser `grafana-operator` ni `grafana` s'il ne démarre pas (les tableaux de
-bord Perses de la console couvrent le besoin).
+`--platform`). L'opérateur Grafana communautaire n'est annoncé que pour `amd64` dans le catalogue, mais il
+tourne sur `arm64` (testé sur `nn97p`, v5.26.0). Si ce n'était plus le cas, ne pas synchroniser
+`grafana-operator` ni `grafana` (les tableaux de bord Perses de la console couvrent le besoin).
 
 ```bash
 oc get nodes -o 'custom-columns=NAME:.metadata.name,ARCH:.status.nodeInfo.architecture'
@@ -185,10 +185,12 @@ cd /usr/local/dev/rhbk-platform && oc apply -f bootstrap/root-app.yaml
 ```
 
 Fonction de synchronisation, réutilisée ensuite (bash et zsh). Elle lance la synchronisation de
-chaque Application puis attend `Synced/Healthy` :
+chaque Application **avec ses propres `syncOptions`** (une synchronisation lancée en écrivant
+`operation` sans elles n'applique pas `CreateNamespace=true` : échec `namespaces "vault" not
+found`), puis attend `Synced/Healthy` (10 minutes au plus par Application) :
 
 ```bash
-sync_app() { for a in "$@"; do oc patch application $a -n openshift-gitops --type merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}' >/dev/null; done; for a in "$@"; do until [ "$(oc get application $a -n openshift-gitops -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null)" = "Synced/Healthy" ]; do sleep 10; done; echo "$a Synced/Healthy"; done; }
+sync_app() { for a in "$@"; do o=$(oc get application $a -n openshift-gitops -o jsonpath='{.spec.syncPolicy.syncOptions}'); [ -n "$o" ] || o='[]'; oc patch application $a -n openshift-gitops --type merge -p "{\"operation\":{\"initiatedBy\":{\"username\":\"admin\"},\"sync\":{\"revision\":\"main\",\"syncOptions\":$o}}}" >/dev/null; done; for a in "$@"; do t=0; until [ "$(oc get application $a -n openshift-gitops -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null)" = "Synced/Healthy" ]; do sleep 10; t=$((t+10)); [ $t -ge 600 ] && break; done; echo "$a $(oc get application $a -n openshift-gitops -o jsonpath='{.status.sync.status}/{.status.health.status} {.status.operationState.phase}')"; done; }
 ```
 
 ## 4. Opérateurs RHBK et ESO, puis Vault
@@ -201,10 +203,12 @@ Vault reste non prêt tant qu'il n'est pas initialisé : ne pas attendre `Health
 pod `Running` :
 
 ```bash
-oc patch application vault -n openshift-gitops --type merge -p '{"operation":{"initiatedBy":{"username":"admin"},"sync":{"revision":"main"}}}' && until oc get pod vault-0 -n vault 2>/dev/null | grep -q Running; do sleep 10; done; oc get pod vault-0 -n vault
+o=$(oc get application vault -n openshift-gitops -o jsonpath='{.spec.syncPolicy.syncOptions}'); oc patch application vault -n openshift-gitops --type merge -p "{\"operation\":{\"initiatedBy\":{\"username\":\"admin\"},\"sync\":{\"revision\":\"main\",\"syncOptions\":$o}}}" && until [ "$(oc get pod vault-0 -n vault -o jsonpath='{.status.containerStatuses[?(@.name=="vault")].started}' 2>/dev/null)" = true ]; do sleep 10; done; oc get pod vault-0 -n vault
 ```
 
-Le pod affiche `1/2` : le conteneur `auto-unseal` attend le Secret `vault-unseal-key` (étape 5).
+Le pod affiche `0/2` et `CreateContainerConfigError` : normal, le conteneur `vault` tourne (non
+prêt tant qu'il n'est pas initialisé) et le conteneur `auto-unseal` attend le Secret
+`vault-unseal-key` (étape 5).
 
 ## 5. Vault : initialiser, desceller, configurer, restaurer les valeurs
 
@@ -285,6 +289,10 @@ Attendu : 4 lignes `written rhbk/...`. Puis la configuration ESO :
 sync_app eso-config && oc get clustersecretstore vault-store
 ```
 
+Si la première tentative échoue (`failed calling webhook "validate.clustersecretstore..."`,
+`no endpoints available`) : le webhook d'ESO n'était pas encore prêt ; relancer `sync_app
+eso-config`.
+
 Attendu : `Valid`, `True`.
 
 ## 6. PostgreSQL : créer les bases et restaurer les données
@@ -306,15 +314,27 @@ for ns in rhbk rhbk-dev; do until oc get secret postgres-db -n $ns >/dev/null 2>
 ```
 
 ```bash
-for env in prod dev; do ns=$([ $env = prod ] && echo rhbk || echo rhbk-dev); echo "== $env"; oc exec -i -n $ns deploy/postgres-db -- bash -c 'cat > /tmp/r.dump && pg_restore --no-owner --no-privileges --role="$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE" /tmp/r.dump; rc=$?; rm -f /tmp/r.dump; psql -tA -d "$POSTGRESQL_DATABASE" -c "select string_agg(name, chr(44)) from realm"; exit $rc' < $B/keycloak-$env.dump; done
+for env in prod dev; do ns=$([ $env = prod ] && echo rhbk || echo rhbk-dev); echo "== $env"; oc exec -i -n $ns deploy/postgres-db -- bash -c 'pg_restore --no-owner --no-privileges --role="$POSTGRESQL_USER" -d "$POSTGRESQL_DATABASE"' < $B/keycloak-$env.dump && oc exec -n $ns deploy/postgres-db -- bash -c 'psql -tA -d "$POSTGRESQL_DATABASE" -c "select string_agg(name, chr(44)) from realm"'; done
 ```
 
 Attendu : pour chaque environnement, la liste des realms (`master`…) et aucune erreur.
+
+La base restaurée contient la liste des pods Keycloak de l'ancien cluster (table `jgroups_ping`,
+découverte des membres du cluster Infinispan). Au premier démarrage, chaque pod tente de les
+joindre pendant une vingtaine de secondes (`JOIN ... timed out`, `becoming singleton`), puis
+démarre normalement. Sans conséquence ; pour l'éviter, vider la table avant le bootstrap :
+
+```bash
+for ns in rhbk rhbk-dev; do oc exec -n $ns deploy/postgres-db -- bash -c 'psql -tA -d "$POSTGRESQL_DATABASE" -c "delete from jgroups_ping"'; done
+```
 
 `--no-owner --role` : les objets restaurés appartiennent à l'utilisateur de la base lu dans
 Vault (le même qu'avant, puisque les valeurs sont restaurées).
 
 ## 7. Observabilité (plateforme)
+
+Testé sur `nn97p` : chaque `sync_app` aboutit en 1 à 5 minutes ; `grafana` peut échouer à la
+première synchronisation (instance pas encore prête) : la relancer.
 
 Opérateurs d'abord, puis leurs instances. Chaque ligne attend la précédente :
 
