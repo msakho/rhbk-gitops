@@ -283,7 +283,7 @@ un autre dépôt, remplace-les partout.
 |---|---|---|
 | URL du dépôt | `https://github.com/msakho/rhbk-gitops.git` | `bootstrap/root-app.yaml`, `argocd/appproject.yaml`, `argocd/applications/*.yaml` |
 | Branche | `main` | mêmes fichiers (`targetRevision`) |
-| Domaine des applications | `apps.cluster-nnljw.nnljw.sandbox742.opentlc.com` | `overlays/*/patch-*.yaml` |
+| Domaine des applications | `apps.cluster-nn97p.nn97p.sandbox781.opentlc.com` | `overlays/*/patch-*.yaml` |
 | Hostname public prod | `prod-rhbk.<domaine>` | `overlays/prod/patch-keycloak.yaml`, `patch-routes.yaml` |
 | Hostname admin prod | `prod-rhbk-admin.<domaine>` | `overlays/prod/patch-keycloak.yaml`, `patch-route-admin.yaml` |
 | Hostname public dev | `dev-rhbk.<domaine>` | `overlays/dev/patch-keycloak.yaml`, `patch-routes.yaml` |
@@ -296,7 +296,7 @@ un autre dépôt, remplace-les partout.
 Une fois tous les fichiers créés, un `sed` suffit pour changer le domaine :
 
 ```bash
-grep -rl 'apps.cluster-nnljw.nnljw.sandbox742.opentlc.com' overlays | xargs sed -i '' 's#apps.cluster-nnljw.nnljw.sandbox742.opentlc.com#<NOUVEAU_DOMAINE>#g'
+grep -rl 'apps.cluster-nn97p.nn97p.sandbox781.opentlc.com' overlays | xargs sed -i '' 's#apps.cluster-nn97p.nn97p.sandbox781.opentlc.com#<NOUVEAU_DOMAINE>#g'
 ```
 
 (Sur Linux, remplacer `sed -i ''` par `sed -i`.)
@@ -408,7 +408,7 @@ Certificate rhbk-route-tls (git) ──▶ cert-manager ──(ClusterIssuer, ch
   l'expiration** et met à jour le Secret sur place ; le routeur prend le nouveau certificat sans
   redémarrage ni changement des routes.
 - Prérequis : l'opérateur cert-manager et un `ClusterIssuer` Let's Encrypt capable de valider les
-  noms du domaine `apps`. Sur le sandbox, ils sont fournis : `letsencrypt-production-ec2`
+  noms du domaine `apps`. Sur le sandbox, ils sont fournis : `zerossl-production-ec2`
   (challenge DNS sur la zone Route 53 du cluster), aussi utilisé pour la console. Sur un autre
   cluster, utiliser son propre `ClusterIssuer` et changer `issuerRef` dans `certificate.yaml`.
 
@@ -419,7 +419,7 @@ oc get clusterissuer
 ```
 
 ```bash
-oc get clusterissuer letsencrypt-production-ec2 -o jsonpath='{.spec.acme.solvers[*].selector.dnsZones}{"\n"}'
+oc get clusterissuer zerossl-production-ec2 -o jsonpath='{.spec.acme.solvers[*].selector.dnsZones}{"\n"}'
 ```
 
 Attendu : `READY True` et le domaine `apps.<cluster>` dans la liste.
@@ -1011,10 +1011,10 @@ Patch JSON 6902 (liste d'opérations) appliqué au CR Keycloak. La prod tourne a
   value: 2
 - op: replace
   path: /spec/hostname/hostname
-  value: https://prod-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://prod-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/hostname/admin
-  value: https://prod-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://prod-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/resources
   value:
@@ -1033,7 +1033,7 @@ Patch JSON 6902 (liste d'opérations) appliqué au CR Keycloak. La prod tourne a
 # Applied to every Route; the admin host is fixed right after by patch-route-admin.yaml.
 - op: replace
   path: /spec/host
-  value: prod-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: prod-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 ### 9.4 `overlays/prod/patch-route-admin.yaml`
@@ -1047,7 +1047,7 @@ kind: Route
 metadata:
   name: rhbk-admin
 spec:
-  host: prod-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  host: prod-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 ### 9.5 `overlays/prod/certificate.yaml`
@@ -1078,10 +1078,10 @@ spec:
   secretName: rhbk-route-tls
   issuerRef:
     kind: ClusterIssuer
-    name: letsencrypt-production-ec2
+    name: zerossl-production-ec2
   dnsNames:
-    - prod-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
-    - prod-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+    - prod-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
+    - prod-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 ### 9.6 `overlays/dev/*`
@@ -1113,10 +1113,10 @@ namespace: rhbk-dev
   value: 1
 - op: replace
   path: /spec/hostname/hostname
-  value: https://dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/hostname/admin
-  value: https://dev-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://dev-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/resources
   value:
@@ -1133,7 +1133,7 @@ namespace: rhbk-dev
 # Applied to every Route; the admin host is fixed right after by patch-route-admin.yaml.
 - op: replace
   path: /spec/host
-  value: dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 `overlays/dev/patch-route-admin.yaml`
@@ -1143,15 +1143,15 @@ kind: Route
 metadata:
   name: rhbk-admin
 spec:
-  host: dev-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  host: dev-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 `overlays/dev/certificate.yaml` : identique à prod, sauf les deux hostnames :
 
 ```yaml
   dnsNames:
-    - dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
-    - dev-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+    - dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
+    - dev-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 ```
 
 **Résultat** : `overlays/prod/` et `overlays/dev/` avec 5 fichiers chacun (les
@@ -1598,7 +1598,7 @@ parties : un test automatique des chemins, puis une vérification dans le naviga
 **1. Test des chemins**, pour les deux environnements :
 
 ```bash
-D=apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+D=apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 for e in prod dev; do P=https://$e-rhbk.$D; A=https://$e-rhbk-admin.$D; echo "== $e"
 for u in "$P/" "$P/admin/master/console/" "$P/admin/realms" "$P/metrics" "$P/health" "$P/realms/master/.well-known/openid-configuration" "$P/realms/master/account/" "$A/admin/master/console/" "$A/realms/master/.well-known/openid-configuration" "http://$e-rhbk.$D/realms/master/.well-known/openid-configuration"; do
   printf "  %s tls=%s  %s\n" $(curl -s -o /dev/null -w '%{http_code} %{ssl_verify_result}' "$u") "$u"; done; done
@@ -1813,10 +1813,10 @@ Résultat attendu, par exemple pour `overlays/qualif/patch-keycloak.yaml` :
   value: 1
 - op: replace
   path: /spec/hostname/hostname
-  value: https://qualif-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://qualif-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/hostname/admin
-  value: https://qualif-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://qualif-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/resources
   value:
@@ -1940,7 +1940,7 @@ En synchro manuelle, lancer **Sync** depuis la console ArgoCD (section 13.2).
 Le script de la section 13.4 avec `qualif` :
 
 ```bash
-D=apps.cluster-nnljw.nnljw.sandbox742.opentlc.com; P=https://qualif-rhbk.$D; A=https://qualif-rhbk-admin.$D
+D=apps.cluster-nn97p.nn97p.sandbox781.opentlc.com; P=https://qualif-rhbk.$D; A=https://qualif-rhbk-admin.$D
 for u in "$P/admin/master/console/" "$P/realms/master/.well-known/openid-configuration" "$A/admin/master/console/"; do printf "%s tls=%s  %s\n" $(curl -s -o /dev/null -w '%{http_code} %{ssl_verify_result}' "$u") "$u"; done
 ```
 
@@ -2403,7 +2403,7 @@ que la NetworkPolicy de l'opérateur ouvre le port 8443 à tout le cluster.
 événement `CLIENT_LOGIN_ERROR`, journalisé avec l'IP retenue par Keycloak :
 
 ```bash
-curl -s -o /dev/null -H "X-Forwarded-For: 1.2.3.4" -d "grant_type=client_credentials&client_id=ip-test" https://dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com/realms/master/protocol/openid-connect/token
+curl -s -o /dev/null -H "X-Forwarded-For: 1.2.3.4" -d "grant_type=client_credentials&client_id=ip-test" https://dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com/realms/master/protocol/openid-connect/token
 ```
 
 ```bash
@@ -2431,7 +2431,7 @@ oc get certificate -n rhbk -o 'custom-columns=NAME:.metadata.name,READY:.status.
 Ce que voient les navigateurs (date d'expiration du certificat présenté) :
 
 ```bash
-for h in prod-rhbk prod-rhbk-admin; do echo | openssl s_client -connect $h.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com:443 -servername $h.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com 2>/dev/null | openssl x509 -noout -enddate; done
+for h in prod-rhbk prod-rhbk-admin; do echo | openssl s_client -connect $h.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com:443 -servername $h.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com 2>/dev/null | openssl x509 -noout -enddate; done
 ```
 
 **Forcer un renouvellement** (certificat compromis, par exemple) : outil `cmctl` de
@@ -2959,7 +2959,7 @@ et `read -rsp "..." AWS_SECRET_ACCESS_KEY`.)
 
 ```bash
 ENV=qualif
-DOMAIN=apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+DOMAIN=apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 cd /usr/local/dev/rhbk-gitops/cert/acme.sh
 ```
 

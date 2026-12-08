@@ -6,10 +6,10 @@
   value: 1
 - op: replace
   path: /spec/hostname/hostname
-  value: https://dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/hostname/admin
-  value: https://dev-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  value: https://dev-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
 - op: replace
   path: /spec/resources
   value:

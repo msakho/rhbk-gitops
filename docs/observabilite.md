@@ -944,7 +944,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  host: grafana.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  host: grafana.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
   to:
     kind: Service
     name: grafana-proxy
@@ -3695,7 +3695,7 @@ l'étape 4.4). Utiliser **dev** : 100 % de ses requêtes sont tracées, contre 1
 `https://dev-rhbk-admin.<domaine>/admin/`. Compléter par quelques appels :
 
 ```bash
-for i in 1 2 3 4 5; do curl -s -o /dev/null https://dev-rhbk.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com/realms/master/.well-known/openid-configuration; done
+for i in 1 2 3 4 5; do curl -s -o /dev/null https://dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com/realms/master/.well-known/openid-configuration; done
 ```
 
 **2. Afficher les traces.** Console, **Observe → Traces** : instance `rhbk-tracing / tempo`,

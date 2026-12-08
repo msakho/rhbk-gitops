@@ -3,4 +3,4 @@ kind: Route
 metadata:
   name: rhbk-admin
 spec:
-  host: dev-rhbk-admin.apps.cluster-nnljw.nnljw.sandbox742.opentlc.com
+  host: dev-rhbk-admin.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
