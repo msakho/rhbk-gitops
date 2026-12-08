@@ -71,7 +71,56 @@ sur une base temporaire (realm `master` et utilisateurs retrouvés).
 
 ## 1. Prérequis du nouveau cluster
 
-Fournis par le sandbox (à vérifier, pas à installer) :
+ODF et cert-manager (avec un `ClusterIssuer`) sont fournis par le sandbox. **OpenShift GitOps
+ne l'est pas toujours** (absent du sandbox `nn97p` de décembre 2026) : s'il manque
+(`oc get argocd -n openshift-gitops` → erreur ou rien), l'installer, puis donner au contrôleur
+d'ArgoCD les droits d'administrateur du cluster (la plateforme crée des opérateurs, des
+namespaces, des ClusterRoles…) :
+
+```bash
+cat <<'EOF' | oc apply -f -
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-gitops-operator
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-gitops-operator
+spec:
+  upgradeStrategy: Default
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-gitops-operator
+spec:
+  channel: latest
+  name: openshift-gitops-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+EOF
+```
+
+```bash
+until oc get argocd openshift-gitops -n openshift-gitops >/dev/null 2>&1; do sleep 10; done; oc create clusterrolebinding openshift-gitops-cluster-admin --clusterrole=cluster-admin --serviceaccount=openshift-gitops:openshift-gitops-argocd-application-controller
+```
+
+**Architecture des nœuds** : l'image Keycloak doit exister pour l'architecture des nœuds de
+travail. Depuis décembre 2026, elle est construite pour `amd64` et `arm64` (le sandbox `nn97p` a
+des nœuds Graviton `arm64`) ; sur une autre architecture, la reconstruire (guide, étape 7, avec
+`--platform`). L'opérateur Grafana communautaire n'est annoncé que pour `amd64` : sur un cluster
+`arm64`, ne pas synchroniser `grafana-operator` ni `grafana` s'il ne démarre pas (les tableaux de
+bord Perses de la console couvrent le besoin).
+
+```bash
+oc get nodes -o 'custom-columns=NAME:.metadata.name,ARCH:.status.nodeInfo.architecture'
+```
+
+À vérifier :
 
 ```bash
 oc get csv -A 2>/dev/null | awk '$2 ~ /^(openshift-gitops-operator|odf-operator|cert-manager-operator)\./ {print $2, $NF}' | sort -u
@@ -91,7 +140,8 @@ oc auth can-i '*' '*' --as=system:serviceaccount:openshift-gitops:openshift-gito
 
 Attendu : GitOps, ODF et cert-manager en `Succeeded` ; une classe RBD (ici
 `ocs-storagecluster-ceph-rbd`) et la classe NooBaa `openshift-storage.noobaa.io` ; un
-`ClusterIssuer` Let's Encrypt `READY True` ; `yes` (ArgoCD crée des ressources de niveau
+`ClusterIssuer` ACME `READY True` (Let's Encrypt ou ZeroSSL selon le sandbox : noter son nom
+pour l'étape 2) ; `yes` (ArgoCD crée des ressources de niveau
 cluster).
 
 Noter le **domaine des routes** du nouveau cluster :

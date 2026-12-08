@@ -13,7 +13,7 @@ spec:
   # Custom optimized image (custom-rhbk/Containerfile), pinned by digest: build-time options
   # are baked in the image. Observability options are tagged [Observability part N] below
   # (docs/observabilite.md).
-  image: quay.io/msakho0/mskeycloak:26.6@sha256:33e17c25d6cc2c8a44fe70f7126fb3165ff9be56a56099b350135656ddd801cc
+  image: quay.io/msakho0/mskeycloak:26.6@sha256:0097b569001380ab2e70d6376615c5e58394747a5b6e0d899e4d5d1bacc2fbc4
   # The operator starts the image with --optimized (no build step at startup).
   startOptimized: true
   # [Observability part 2 - dashboards] must match the features baked in the image

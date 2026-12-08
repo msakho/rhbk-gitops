@@ -97,9 +97,8 @@ oc apply -f bootstrap/root-app.yaml
 ## Nouvelle image Keycloak
 
 ```bash
-podman build --platform linux/amd64 -t quay.io/msakho0/mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
-podman push quay.io/msakho0/mskeycloak:26.6
-oc image info quay.io/msakho0/mskeycloak:26.6 | grep Digest
+podman manifest rm mskeycloak:26.6 2>/dev/null; podman build --platform linux/amd64,linux/arm64 --manifest mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
+podman manifest push --all --digestfile /tmp/mskeycloak.digest mskeycloak:26.6 docker://quay.io/msakho0/mskeycloak:26.6 && cat /tmp/mskeycloak.digest; echo
 ```
 
 Mettre à jour le digest dans `base/keycloak/keycloak.yaml` et commiter. Les options de build du

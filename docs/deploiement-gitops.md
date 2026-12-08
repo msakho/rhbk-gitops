@@ -540,25 +540,37 @@ podman login quay.io
 
 ### 7.3 Construire et pousser
 
-`--platform linux/amd64` : les nœuds du cluster sont en x86_64, alors qu'un Mac récent est
-en ARM. Le tag `26.6` de l'image de base pointe toujours sur la **dernière 26.6.x** publiée
-par Red Hat.
+L'image est construite pour **deux architectures** (`amd64` et `arm64`) et publiée sous un seul
+tag (liste de manifestes) : chaque nœud télécharge la variante de son architecture. Les clusters
+x86_64 et les clusters ARM (nœuds AWS Graviton, par exemple) utilisent donc la même image, quel
+que soit le poste qui la construit (l'architecture étrangère est émulée par podman : `kc.sh build`
+prend alors environ 2 minutes au lieu de 15 secondes). Le tag `26.6` de l'image de base pointe
+toujours sur la **dernière 26.6.x** publiée par Red Hat.
 
 ```bash
-podman build --platform linux/amd64 -t quay.io/msakho0/mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
+podman manifest rm mskeycloak:26.6 2>/dev/null; podman build --platform linux/amd64,linux/arm64 --manifest mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
 ```
 
 ```bash
-podman push quay.io/msakho0/mskeycloak:26.6
+podman manifest push --all --digestfile /tmp/mskeycloak.digest mskeycloak:26.6 docker://quay.io/msakho0/mskeycloak:26.6 && cat /tmp/mskeycloak.digest; echo
 ```
 
 ### 7.4 Récupérer le digest
 
+`podman manifest push` l'a écrit dans `/tmp/mskeycloak.digest` (affiché par la commande
+précédente) :
+
 ```bash
-oc image info quay.io/msakho0/mskeycloak:26.6 | grep Digest
+cat /tmp/mskeycloak.digest; echo
 ```
 
-Note la valeur `sha256:…` : elle va dans `image:` du CR (étape 8.4). Le tag `26.6` est
+Vérifier les deux architectures publiées :
+
+```bash
+podman manifest inspect quay.io/msakho0/mskeycloak@$(cat /tmp/mskeycloak.digest) | grep architecture
+```
+
+Note la valeur `sha256:…` (le digest de la liste, pas celui d'une architecture) : elle va dans `image:` du CR (étape 8.4). Le tag `26.6` est
 réécrit à chaque build ; le **digest** désigne une image précise, qui ne change jamais. Avec
 lui, ArgoCD déploie exactement l'image testée, et un nouveau build ne change rien tant que
 le digest du CR n'est pas mis à jour.
@@ -1708,14 +1720,14 @@ Première construction de l'image et explications : étape 7.
 1. Modifier `custom-rhbk/Containerfile` si besoin (sans modification, un nouveau build prend
    la dernière version 26.6.x de l'image Red Hat), puis builder et pousser :
    ```bash
-   podman build --platform linux/amd64 -t quay.io/msakho0/mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
+   podman manifest rm mskeycloak:26.6 2>/dev/null; podman build --platform linux/amd64,linux/arm64 --manifest mskeycloak:26.6 -f custom-rhbk/Containerfile custom-rhbk
    ```
    ```bash
-   podman push quay.io/msakho0/mskeycloak:26.6
+   podman manifest push --all --digestfile /tmp/mskeycloak.digest mskeycloak:26.6 docker://quay.io/msakho0/mskeycloak:26.6 && cat /tmp/mskeycloak.digest; echo
    ```
-2. Récupérer le digest :
+2. Récupérer le digest (celui de la liste de manifestes, écrit par la commande précédente) :
    ```bash
-   oc image info quay.io/msakho0/mskeycloak:26.6 | grep Digest
+   cat /tmp/mskeycloak.digest; echo
    ```
 3. Mettre à jour `image:` dans `base/keycloak/keycloak.yaml`, puis commit et push.
 4. Dev se met à jour automatiquement. Pour prod, lancer **Sync** après avoir vérifié dev.
