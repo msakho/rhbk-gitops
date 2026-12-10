@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Copies the current Keycloak database (pod $OLD) into the CloudNativePG cluster $DB.
+# 1. sets the old database read-only for the Keycloak user (no write can be missed),
+# 2. dumps it (the dump is kept in $BACKUP_DIR), restores it, compares the row counts.
+# On any failure, the old database is set back to read-write and nothing is switched.
+# On success, it STAYS read-only: switch Keycloak right after (guide docs/base-ha.md, step 7).
+# Usage: source env.sh, then: migrate.sh
+set -euo pipefail
+: "${NS:?source env.sh first}" "${OLD:?}" "${DB:?}" "${DBNAME:?}" "${DBUSER:?}"
+BACKUP_DIR=${BACKUP_DIR:-$HOME/rhbk-db-backup}; umask 077; mkdir -p "$BACKUP_DIR"
+DUMP=$BACKUP_DIR/$NS-$(date +%Y%m%d-%H%M%S).dump
+T=$(mktemp -d)
+C=cluster.postgresql.cnpg.io
+PRIMARY=$(oc get $C "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}')
+old() { oc exec -i -n "$NS" "$OLD" -- "$@"; }
+new() { oc exec -i -n "$NS" "$PRIMARY" -c postgres -- "$@"; }
+
+n=$(new psql -U postgres -d "$DBNAME" -Atc "select count(*) from pg_tables where schemaname='public'")
+[ "$n" = 0 ] || { echo "the new database already contains $n tables: nothing done" >&2; exit 1; }
+
+done=no
+finish() {
+  rm -rf "$T"
+  [ $done = yes ] && return
+  echo "FAILED: old database set back to read-write, Keycloak not switched" >&2
+  old psql -c "ALTER ROLE \"$DBUSER\" RESET default_transaction_read_only" >&2
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+echo "$(date -u +%T) old database read-only"
+old psql -q -c "ALTER ROLE \"$DBUSER\" SET default_transaction_read_only = on"
+old psql -qAt -c "select pg_terminate_backend(pid) from pg_stat_activity where usename='$DBUSER' and pid<>pg_backend_pid()" >/dev/null
+# jgroups_ping: list of the live Keycloak pods, rebuilt at startup, must not be copied.
+old pg_dump -Fc -d "$DBNAME" --exclude-table-data=jgroups_ping > "$DUMP"
+echo "$(date -u +%T) dump: $DUMP"
+new pg_restore -U postgres -d "$DBNAME" --no-owner --no-acl --role="$DBUSER" --exit-on-error --single-transaction < "$DUMP"
+Q="select table_name||' '||(xpath('/row/c/text()', query_to_xml('select count(*) c from public.'||quote_ident(table_name),false,true,'')))[1]::text from information_schema.tables where table_schema='public' and table_type='BASE TABLE' and table_name<>'jgroups_ping' order by table_name collate \"C\""
+old psql -d "$DBNAME" -Atc "$Q" > "$T/old"; new psql -U postgres -d "$DBNAME" -Atc "$Q" > "$T/new"
+[ -s "$T/new" ]
+diff "$T/old" "$T/new"
+echo "$(date -u +%T) identical: $(wc -l < "$T/new" | tr -d ' ') tables, $(awk '{s+=$2} END{print s}' "$T/new") rows"
+for q in "select count(*) from pg_indexes where schemaname='public'" "select count(*) from pg_constraint where connamespace='public'::regnamespace and contype in ('p','f','u')"; do
+  [ "$(old psql -d "$DBNAME" -Atc "$q")" = "$(new psql -U postgres -d "$DBNAME" -Atc "$q")" ]
+done
+echo "identical: indexes and constraints"
+new psql -q -U postgres -d "$DBNAME" -c analyze
+done=yes
+echo "$(date -u +%T) OK. The old database stays READ-ONLY: switch Keycloak now."

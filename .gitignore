@@ -7,3 +7,6 @@ cert/
 
 # Clé de descellement et token root de Vault
 vault-init.json
+
+# Local settings of tools/ha-db
+tools/ha-db/env.sh

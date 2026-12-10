@@ -56,6 +56,13 @@ EOF
 } | oc exec -i -n vault vault-0 -c vault -- sh -s > $B/vault-kv.json)
 ```
 
+**Dev utilise maintenant la base HA** (`docs/base-ha.md`) : `postgres-db` n'y contient plus que les
+données d'avant la migration. Refaire son dump depuis la base HA :
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io rhbk-db -n rhbk-dev -o jsonpath='{.status.currentPrimary}'); (umask 077; oc exec -n rhbk-dev $P -c postgres -- pg_dump -U postgres -Fc -d rhbk > $B/keycloak-dev.dump)
+```
+
 Vérifier sans rien afficher de secret (clés seulement, et nombre de tables des dumps) :
 
 ```bash
@@ -347,6 +354,14 @@ sync_app grafana observability-console logging tracing
 ```
 
 ## 8. Keycloak (dépôt `rhbk-gitops`)
+
+> **Dev et la base HA (pas encore rejoué).** Dans Git, `rhbk-dev` pointe sur `rhbk-db-rw`, une base
+> neuve et vide : Keycloak y créerait un realm vierge. Pour retrouver les données, retirer d'abord le
+> bloc `/spec/db/host` de `overlays/dev/patch-keycloak.yaml` (Keycloak dev démarre alors sur
+> `postgres-db`, restaurée à l'étape 6), puis suivre `docs/base-ha.md`, section 7, et remettre le
+> bloc. Le dump fait depuis la base HA (PostgreSQL 18) ne se restaure pas avec les outils de
+> PostgreSQL 15 de `postgres-db` : garder aussi le dump du 2026-12-10
+> (`/usr/local/dev/rhbk-backup-2026-12-10/`), ou restaurer directement dans la base HA.
 
 ```bash
 oc apply -f bootstrap/root-app.yaml

@@ -4,6 +4,7 @@ Déploiement GitOps (OpenShift GitOps / ArgoCD) de Red Hat build of Keycloak 26.
 
 > Guide pas à pas pour reconstruire ce dépôt et le déployer : [docs/deploiement-gitops.md](docs/deploiement-gitops.md)
 > Observabilité, partie par partie (métriques et alertes, tableaux de bord, logs, traces) : [docs/observabilite.md](docs/observabilite.md)
+> Base de données en haute disponibilité (guide de mise en place, tests, cluster déconnecté) : [docs/base-ha.md](docs/base-ha.md)
 > Tout recréer sur un nouveau cluster (changement de domaine, sauvegarde et restauration) : [docs/reconstruction.md](docs/reconstruction.md)
 
 ## Arborescence
@@ -22,6 +23,7 @@ overlays/
     external-secrets/          ExternalSecrets : secrets lus dans Vault via ESO
 custom-rhbk/Containerfile      Image Keycloak optimisée (quay.io/msakho0/mskeycloak)
 tools/postgresql/              Hors ArgoCD : base PostgreSQL d'un environnement (guide, annexe B)
+tools/ha-db/                   Base HA : copie des images, migration, tests de bascule et de restauration (docs/base-ha.md)
 tools/change-cluster.sh        Change le domaine du cluster dans les deux dépôts (docs/reconstruction.md)
 ```
 

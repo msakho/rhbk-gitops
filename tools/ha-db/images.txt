@@ -1,0 +1,7 @@
+# Images to copy into the internal registry: <source@digest> <path:tag in the registry>
+# All are multi-architecture (amd64 + arm64). The digests must not change during the copy.
+ghcr.io/cloudnative-pg/cloudnative-pg@sha256:874a94c80994dda2fb16e5144c695829afbb77a0e381b573ea71626050b6e0f0 cloudnative-pg/cloudnative-pg:olm-1.30.2
+ghcr.io/cloudnative-pg/postgresql@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f cloudnative-pg/postgresql:18.7-202612070809-standard-trixie
+ghcr.io/cloudnative-pg/plugin-barman-cloud@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882 cloudnative-pg/plugin-barman-cloud:v0.16.0
+ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0 cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0
+registry.connect.redhat.com/enterprisedb/cloudnative-pg@sha256:3a36205a7a6c99d94c788718f95615c523fb7bf347a14d328573e1e1f671525b enterprisedb/cloudnative-pg:bundle-1.30.2
