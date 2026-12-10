@@ -1,0 +1,60 @@
+# PostgreSQL in high availability (CloudNativePG operator, installed by rhbk-platform).
+# 1 primary + 2 standbys, one per node. Services created by the operator:
+#   rhbk-db-rw (primary, the one Keycloak uses), rhbk-db-ro (standbys), rhbk-db-r (all).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: rhbk-db
+  annotations:
+    # Before Keycloak (wave 1), which needs the database.
+    argocd.argoproj.io/sync-wave: "0"
+    # Data safety: ArgoCD never deletes the database, even if this file or the Application is
+    # removed (deleting a Cluster deletes its volumes).
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Prune=false,Delete=false
+spec:
+  instances: 3
+  # PostgreSQL 18: version tested by Red Hat with RHBK 26.6. Pinned by digest (amd64 + arm64).
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
+  bootstrap:
+    initdb:
+      database: rhbk
+      owner: rhbk-user
+      # Same user and password as rhbk-db-secret (Vault), in the format CloudNativePG expects.
+      secret:
+        name: rhbk-db-app
+      encoding: UTF8
+      # Locale built into PostgreSQL: does not depend on the glibc of the image (no index
+      # corruption when the image changes), and handles the case of accented letters.
+      localeProvider: builtin
+      builtinLocale: C.UTF-8
+  postgresql:
+    # A commit is confirmed once written on the primary AND at least 1 standby: losing the primary
+    # loses no confirmed data. "required": with no standby left, writes wait instead of being
+    # exposed to a loss.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      # Failover only if a reachable standby is certain to hold every confirmed commit.
+      failoverQuorum: true
+    parameters:
+      shared_buffers: 256MB
+  # Two instances never share a node.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  # Block storage (RWO), one volume per instance; WAL on a separate volume.
+  storage:
+    storageClass: ocs-storagecluster-ceph-rbd
+    size: 5Gi
+  walStorage:
+    storageClass: ocs-storagecluster-ceph-rbd
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 1Gi

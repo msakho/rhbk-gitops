@@ -16,6 +16,7 @@ argocd/                        Géré par rhbk-root : AppProject + Applications
   applications/rhbk-dev.yaml   overlays/dev  -> namespace rhbk-dev  (sync auto, prune, selfHeal)
 base/
   keycloak/                    CR Keycloak, Service interne, RBAC routeur, Routes
+  database/                    Base PostgreSQL haute disponibilité (CloudNativePG, dev pour l'instant)
 overlays/
   prod/ dev/                   Namespace, nom d'instance, hostnames, ressources
     external-secrets/          ExternalSecrets : secrets lus dans Vault via ESO
