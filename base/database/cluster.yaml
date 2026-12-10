@@ -15,6 +15,9 @@ spec:
   instances: 3
   # Updates: the standbys first, then a switchover (shorter outage than restarting the primary).
   primaryUpdateMethod: switchover
+  # Graceful stop of an instance: how long it waits for clients to disconnect by themselves.
+  # Keycloak keeps its connections open, so the default (180 s) is lost in full: 3 min outage.
+  smartShutdownTimeout: 10
   # PostgreSQL 18: version tested by Red Hat with RHBK 26.6. Pinned by digest (amd64 + arm64).
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
   bootstrap:
@@ -45,6 +48,7 @@ spec:
   # serverName: folder in the bucket. After a restore, the new Cluster must use another one.
   plugins:
     - name: barman-cloud.cloudnative-pg.io
+      enabled: true
       isWALArchiver: true
       parameters:
         barmanObjectName: rhbk-db-backup
