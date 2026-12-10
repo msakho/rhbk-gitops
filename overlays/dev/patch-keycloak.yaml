@@ -3,7 +3,7 @@
   value: rhbk-dev
 - op: replace
   path: /spec/instances
-  value: 1
+  value: 2
 - op: replace
   path: /spec/hostname/hostname
   value: https://dev-rhbk.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
@@ -24,3 +24,16 @@
 - op: replace
   path: /spec/db/host
   value: rhbk-db-rw
+# Pool of 20 connections per pod (2 pods x 20, database limit 100). With 5, a database failover
+# can deadlock Keycloak: all connections held by requests waiting for a lock whose owner waits
+# for a connection.
+- op: replace
+  path: /spec/db/poolMaxSize
+  value: 20
+# Connections cut by a node failure are dropped after 15 s instead of hanging (JDBC driver).
+# Also applies to SQL statements: raise it during a version upgrade that migrates a large database.
+- op: add
+  path: /spec/additionalOptions/-
+  value:
+    name: db-url-properties
+    value: "?connectTimeout=5&socketTimeout=15&tcpKeepAlive=true"
