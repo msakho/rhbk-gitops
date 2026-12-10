@@ -11,6 +11,7 @@ resources:
   - ../../base/keycloak
   # PostgreSQL in high availability (CloudNativePG).
   - ../../base/database
+  - database-backup.yaml
   # ExternalSecrets from Vault (ClusterSecretStore vault-store, defined in the rhbk-platform repository).
   - external-secrets
   # Public certificate of the routes (cert-manager).

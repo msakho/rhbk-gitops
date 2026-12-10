@@ -1,0 +1,50 @@
+# Bucket of the database backups (ODF / NooBaa). NooBaa writes its credentials into Secret
+# "rhbk-db-backup". Sandbox only: this bucket disappears with the cluster. In production, use an
+# S3 storage outside the cluster.
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: rhbk-db-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    # Deleting the claim deletes the backups: never done by ArgoCD.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  storageClassName: openshift-storage.noobaa.io
+  bucketName: rhbk-dev-db-backup
+---
+# Where and how the backups and the WAL are stored (Barman Cloud plugin).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: rhbk-db-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # Backups older than 7 days, and the WAL they need, are deleted.
+  retentionPolicy: 7d
+  configuration:
+    destinationPath: s3://rhbk-dev-db-backup/
+    endpointURL: https://s3.openshift-storage.svc:443
+    s3Credentials:
+      accessKeyId:
+        name: rhbk-db-backup
+        key: AWS_ACCESS_KEY_ID
+      secretAccessKey:
+        name: rhbk-db-backup
+        key: AWS_SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      # CA of the cluster-internal certificates (service-ca), present in every pod.
+      - name: AWS_CA_BUNDLE
+        value: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
+      # S3-compatible storage: no AWS-specific checksums.
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required

@@ -196,7 +196,7 @@ sync_app() { for a in "$@"; do o=$(oc get application $a -n openshift-gitops -o 
 ## 4. Opérateurs RHBK et ESO, puis Vault
 
 ```bash
-sync_app eso-operator cnpg-operator rhbk-operator-prod rhbk-operator-dev
+sync_app eso-operator cnpg-operator cnpg-barman-plugin rhbk-operator-prod rhbk-operator-dev
 ```
 
 Vault reste non prêt tant qu'il n'est pas initialisé : ne pas attendre `Healthy`, seulement le

@@ -13,6 +13,8 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Prune=false,Delete=false
 spec:
   instances: 3
+  # Updates: the standbys first, then a switchover (shorter outage than restarting the primary).
+  primaryUpdateMethod: switchover
   # PostgreSQL 18: version tested by Red Hat with RHBK 26.6. Pinned by digest (amd64 + arm64).
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
   bootstrap:
@@ -39,6 +41,14 @@ spec:
       failoverQuorum: true
     parameters:
       shared_buffers: 256MB
+  # Continuous WAL archiving and backups to S3 (ObjectStore of the overlay).
+  # serverName: folder in the bucket. After a restore, the new Cluster must use another one.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: rhbk-db-backup
+        serverName: rhbk-db
   # Two instances never share a node.
   affinity:
     enablePodAntiAffinity: true

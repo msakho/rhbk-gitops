@@ -1,0 +1,18 @@
+# Full backup every night at 02:00 UTC (6 fields: seconds first), plus one at creation.
+# Between two backups, the WAL is archived continuously: restore to any point in time.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: rhbk-db-daily
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  cluster:
+    name: rhbk-db
+  schedule: "0 0 2 * * *"
+  immediate: true
+  backupOwnerReference: cluster
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
