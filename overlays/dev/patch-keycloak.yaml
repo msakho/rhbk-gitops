@@ -19,3 +19,8 @@
     limits:
       cpu: "1"
       memory: "1500M"
+# Dev uses the high-availability database (base/database): this Service always points to the
+# primary. Prod still uses postgres-db.
+- op: replace
+  path: /spec/db/host
+  value: rhbk-db-rw
