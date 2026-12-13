@@ -54,8 +54,14 @@ mesurée qu'une fois avec ces réglages, sur un sandbox dont tous les nœuds son
   pris plus tard auprès d'un [prestataire](https://cloudnative-pg.io/support/).
 - **Composants.** L'opérateur vient du catalogue certifié d'OpenShift. Le plugin de sauvegarde et
   l'image PostgreSQL (base Debian) sont communautaires.
-- **Droits du plugin.** Il peut lire les Secrets de tous les namespaces : à valider avec
+- **Droits du plugin.** Son manifeste officiel lui donne, dans **tous** les namespaces, le droit de
+  lire et créer des Secrets, des Roles et des RoleBindings. La section 4 les limite aux namespaces
+  des bases. L'opérateur, installé pour tous les namespaces, garde des droits sur les Secrets de
+  tout le cluster (il en a besoin pour les comptes et les certificats des bases) : à valider avec
   l'équipe sécurité.
+- **Mises à jour de l'opérateur.** Pendant le POC, une mise à jour automatique (1.30.2 vers 1.31.0)
+  a arrêté les sauvegardes sans alerte. D'où l'approbation `Manual` (section 3) et la vérification
+  des sauvegardes après chaque mise à jour (section 10).
 - **Priorité aux données.** Si les deux secondaires sont perdus, les écritures attendent plutôt
   que de risquer une perte (`dataDurability: required`).
 
@@ -390,12 +396,34 @@ Attendu : `cloudnative-pg.v…` en `Succeeded` et le pod `cnpg-controller-manage
 Il doit être dans le namespace de l'opérateur. Les correctifs retirent l'UID fixe du manifeste
 officiel, refusé par OpenShift, et désignent les deux images par leur empreinte :
 
+Les trois derniers correctifs **limitent les droits du plugin au namespace de la base** (`NS`) :
+le manifeste officiel les lui donne dans tous les namespaces du cluster.
+
 ```bash
-mkdir -p cnpg-barman-plugin && cat > cnpg-barman-plugin/kustomization.yaml <<'E'
+mkdir -p cnpg-barman-plugin && cat > cnpg-barman-plugin/rolebindings.yaml <<E
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: plugin-barman-cloud
+  namespace: $NS
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: plugin-barman-cloud
+subjects:
+  - kind: ServiceAccount
+    name: plugin-barman-cloud
+    namespace: cnpg-system
+E
+```
+
+```bash
+cat > cnpg-barman-plugin/kustomization.yaml <<E
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
+  - rolebindings.yaml
 patches:
   - target:
       kind: Deployment
@@ -414,11 +442,32 @@ patches:
         path: /stringData
         value:
           SIDECAR_IMAGE: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+  # Droits limités : seul le namespace de la base est traité...
+  - target:
+      kind: Deployment
+      name: barman-cloud
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: WATCH_NAMESPACE
+          value: $NS
+  # ... et la liaison à l'échelle du cluster est remplacée par rolebindings.yaml.
+  - patch: |-
+      \$patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: plugin-barman-cloud-binding
 images:
   - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
     digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
 E
 ```
+
+Plusieurs bases dans des namespaces différents : les lister dans `WATCH_NAMESPACE`, séparés par
+des virgules, et ajouter un RoleBinding par namespace. Un namespace absent de l'un ou de l'autre
+ne peut pas être sauvegardé.
 
 **Poste sans accès à Internet** : copier le manifeste (section 2.3) dans ce dossier sous le nom
 `manifest.yaml`, et remplacer l'adresse `https://…` par `manifest.yaml`.
@@ -431,7 +480,18 @@ oc apply --server-side -k cnpg-barman-plugin
 oc rollout status deploy/barman-cloud -n cnpg-system && oc get certificate -n cnpg-system
 ```
 
-Attendu : déploiement terminé, 2 certificats `True`.
+Attendu : déploiement terminé, 2 certificats `True`. Si le plugin était déjà installé sans
+limitation, supprimer l'ancienne liaison (`oc apply` ne la retire pas) :
+
+```bash
+oc delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found
+```
+
+Vérifier les droits : `yes` pour le namespace de la base, `no` ailleurs.
+
+```bash
+for n in "$NS" openshift-config; do echo "$n: $(oc auth can-i list secrets -n "$n" --as=system:serviceaccount:cnpg-system:plugin-barman-cloud)"; done
+```
 
 ---
 
@@ -469,8 +529,17 @@ printf 'Access key: '; read -rs AK; echo; printf 'Secret key: '; read -rs SK; ec
 ```
 
 **Option B — S3 interne d'ODF (démonstration seulement).** Ces sauvegardes disparaissent avec le
-cluster. Dans `env.sh`, mettre `S3_URL=https://s3.openshift-storage.svc:443`. ODF crée le bucket et
-le Secret, qui porte le nom de la demande (`S3_SECRET`) :
+cluster. Passer par la route publique du S3 d'ODF : le Service interne demande l'autorité de
+certification interne d'OpenShift, que CloudNativePG 1.31 ne monte plus dans les pods. Dans
+`env.sh`, mettre pour `S3_URL` le résultat de :
+
+```bash
+oc get route s3 -n openshift-storage -o jsonpath='https://{.spec.host}{"\n"}'
+```
+
+Le certificat des routes doit être reconnu par une autorité publique ; sinon, procéder comme pour
+une autorité privée (section 5.3). ODF crée le bucket et le Secret, qui porte le nom de
+la demande (`S3_SECRET`) :
 
 ```bash
 oc apply -f - <<E
@@ -526,13 +595,7 @@ E
 
 `retentionPolicy` : durée de conservation, à faire valider (7 jours ici).
 
-**Option B seulement** — faire confiance à l'autorité de certification interne d'OpenShift :
-
-```bash
-oc patch objectstore "$STORE" -n "$NS" --type json -p '[{"op":"add","path":"/spec/instanceSidecarConfiguration/env/-","value":{"name":"AWS_CA_BUNDLE","value":"/var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt"}}]'
-```
-
-**Option A, si le S3 a un certificat d'une autorité privée** (fichier `s3-ca.crt`) :
+**Si le S3 a un certificat d'une autorité privée** (fichier `s3-ca.crt`) :
 
 ```text
 oc create secret generic s3-ca -n "$NS" --from-file=ca.crt=s3-ca.crt
@@ -928,7 +991,16 @@ modification suffit.
 | Cluster déconnecté | copier d'abord les nouvelles images, par empreinte (section 2.3) | — |
 | PostgreSQL version majeure | procédure dédiée de CloudNativePG, à tester avant | coupure |
 
-Toujours : une sauvegarde immédiate avant, et un environnement de test d'abord.
+Toujours : une sauvegarde immédiate avant, et un environnement de test d'abord. **Après** chaque
+mise à jour de l'opérateur ou du plugin, vérifier que l'archivage fonctionne et refaire une
+sauvegarde immédiate (ci-dessus) : pendant le POC, le passage de l'opérateur en 1.31.0 a arrêté
+les sauvegardes sans autre signe.
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status} {.message}{"\n"}{end}'
+```
+
+Attendu : `True`.
 
 ### À ne jamais faire
 
@@ -949,6 +1021,9 @@ Toujours : une sauvegarde immédiate avant, et un environnement de test d'abord.
 | `ImagePullBackOff` | image absente d'Artifactory, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 2.3 |
 | Le CSV de l'opérateur n'apparaît pas (cluster déconnecté) | catalogue ou paquet OLM (images 5 et 6) inaccessibles | `oc get catalogsource,pods -n openshift-marketplace` ; `oc describe installplan -n cnpg-system` |
 | `ContinuousArchiving` à `False` | S3 injoignable, clés ou certificat | logs : commande ci-dessous |
+| `SSL validation failed … No such file or directory` dans ces logs | le fichier de certificat indiqué n'existe plus dans le pod (ex. `service-ca.crt` après le passage en 1.31) | `endpointCA` dans un Secret, ou un point d'accès S3 au certificat public, puis redémarrer les instances |
+| Après un redémarrage, l'ancien primaire reste non prêt (`waiting for the switchover`, `ArchiveWAL` en erreur) | il doit d'abord archiver ses derniers journaux, avec l'ancienne configuration | corriger l'archivage, puis supprimer ce pod : il est recréé avec ses données |
+| Base bloquée : `unknown namespace for the cache` | namespace absent de `WATCH_NAMESPACE` du plugin | l'ajouter, avec son RoleBinding (section 4) |
 | Une instance reste `Pending` | plus de nœud libre (une instance par nœud) | remettre le nœud, ou en ajouter un |
 | Écritures bloquées, lectures possibles | aucun secondaire disponible | rétablir un secondaire |
 | `Peer authentication failed` avec `psql` | pas d'utilisateur précisé | ajouter `-U postgres` |
@@ -978,7 +1053,7 @@ encore son ancienne base.
 | Section du guide | Fichiers |
 |---|---|
 | 3. Opérateur | `rhbk-platform` : `operators/cnpg/`, `argocd/applications/cnpg-operator.yaml` |
-| 4. Plugin | `rhbk-platform` : `operators/cnpg-barman-plugin/`, `argocd/applications/cnpg-barman-plugin.yaml` |
+| 4. Plugin (droits limités : `rolebindings.yaml`) | `rhbk-platform` : `operators/cnpg-barman-plugin/`, `argocd/applications/cnpg-barman-plugin.yaml` |
 | 5.1 Compte (depuis Vault) | `overlays/dev/external-secrets/rhbk-db-app.yaml` |
 | 5.2, 5.3 Bucket et sauvegarde | `overlays/dev/database-backup.yaml` |
 | 5.4, 5.5 Base | `base/database/` |

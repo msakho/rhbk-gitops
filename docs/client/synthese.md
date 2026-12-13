@@ -69,7 +69,8 @@ namespace de Keycloak et jointe seulement par le réseau.
 | Risque | Conséquence | Mesure |
 |---|---|---|
 | Pas de support éditeur sur la base | En cas d'incident, l'équipe d'exploitation est seule | Former l'équipe aux sections 10 à 12 ; faire les tests de la section 10 avant la production ; garder l'option d'un support payant |
-| Plugin de sauvegarde communautaire | Il peut lire les Secrets de tous les namespaces | Validation par l'équipe sécurité |
+| Droits du plugin de sauvegarde (communautaire) | Son manifeste officiel lui permet de lire et créer des Secrets, des Roles et des RoleBindings dans **tous** les namespaces du cluster | Droits limités au namespace de la base (section 5, testé) ; l'opérateur garde des droits sur les Secrets de tout le cluster : validation par l'équipe sécurité |
+| Mise à jour de l'opérateur | Pendant le POC, une mise à jour automatique (1.30.2 vers 1.31.0) a arrêté les sauvegardes sans alerte | Approbation `Manual` des mises à jour ; après chacune, vérifier l'archivage et refaire une sauvegarde (section 11) |
 | Image PostgreSQL communautaire (Debian) | Les correctifs de sécurité dépendent du projet | Suivre les nouvelles images, les copier dans Artifactory, mettre à jour (section 11) |
 | Cluster sans accès à Internet | Une image copiée sans son empreinte n'est pas trouvée | Copier les images comme à la section 3.3 ; le parcours complet en mode déconnecté n'a pas été testé |
 | Migration depuis la VM | Les connexions à Keycloak échouent pendant la copie ; le `pg_hba.conf` de la VM peut refuser le pod de migration | Fenêtre de maintenance ; vérifier `pg_hba.conf` avant ; retour arrière prêt (section 9) |
@@ -92,7 +93,7 @@ l'exécution, dans la ressource Keycloak (section 8.2).
 2. **Stockage** : la StorageClass **bloc** à utiliser (jamais CephFS ni NFS).
 3. **Sauvegardes** : un bucket S3 dédié, hors du cluster, et ses clés ; la durée de conservation.
 4. **Images** : copie des images dans Artifactory (section 3.3).
-5. **Sécurité** : validation du plugin de sauvegarde.
+5. **Sécurité** : validation des droits de l'opérateur et du plugin de sauvegarde (section 5).
 6. **Base actuelle** : nom de la VM, port, nom de la base, compte de Keycloak ; règles du
    `pg_hba.conf` et du pare-feu de la VM.
 7. **Planning** : une répétition complète en préproduction, puis une fenêtre de maintenance pour la
