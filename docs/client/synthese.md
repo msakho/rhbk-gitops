@@ -1,0 +1,99 @@
+## 2. Synthèse
+
+### 2.1 Contexte et objectif
+
+Red Hat build of Keycloak (RHBK) 26.6 a été migré d'une VM vers OpenShift, et il est déployé en
+GitOps (ArgoCD). Sa base PostgreSQL est restée sur une VM : une seule instance, hors de GitOps.
+Si cette VM s'arrête, plus aucune connexion ni délivrance de jeton n'est possible.
+
+L'objectif est de passer cette base sur OpenShift, **en GitOps elle aussi** :
+
+- **3 instances** (1 primaire, 2 secondaires), une par nœud, avec **bascule automatique** ;
+- chaque écriture confirmée est présente sur le primaire **et** sur au moins un secondaire ;
+- une **sauvegarde quotidienne et des journaux en continu** vers un stockage S3 hors du cluster,
+  pour restaurer à une date et une heure données ;
+- la migration des données de la VM, avec un **retour arrière** possible pendant plusieurs jours.
+
+La démarche a été validée par un POC sur un cluster OpenShift 4.20 de démonstration, avec la même
+configuration RHBK et la même organisation GitOps. Le présent document en reprend les résultats et
+toutes les commandes, dans l'ordre.
+
+### 2.2 Choix de l'opérateur PostgreSQL
+
+Red Hat ne fournit pas d'opérateur PostgreSQL. Trois opérateurs sont disponibles dans le catalogue
+certifié d'OpenShift. Le critère décisif est l'usage **en production sans souscription**, exigé
+pour l'instant.
+
+| Critère | Crunchy Postgres for Kubernetes | EDB Postgres for Kubernetes | CloudNativePG |
+|---|---|---|---|
+| Production sans souscription | **Non**, sauf structure de moins de 50 personnes ; installation pour un client interdite ([conditions](https://www.crunchydata.com/developers/terms-of-use)) | **Non** : essai de 30 jours, puis la bascule automatique s'arrête ([licence](https://www.enterprisedb.com/docs/postgres_for_kubernetes/latest/license_keys/)) | **Oui**, licence Apache 2.0 |
+| Support | Crunchy Data (racheté par Snowflake en 2025) | EDB | communautaire ; support payant possible auprès de [prestataires](https://cloudnative-pg.io/support/), dont EDB |
+| Architectures (catalogue) | amd64 | amd64, arm64 | amd64, arm64 |
+| Réversibilité | — | — | passage vers EDB simple : même base de code |
+
+**Décision : CloudNativePG.** C'est le seul des trois utilisable en production sans souscription,
+sans limite de durée ni de taille. Le choix reste réversible : un support payant, ou EDB, pourra
+être pris plus tard sans refaire l'architecture.
+
+### 2.3 Architecture cible
+
+- **Opérateur CloudNativePG** (catalogue certifié) et **plugin de sauvegarde Barman Cloud**,
+  installés par ArgoCD comme les autres composants de la plateforme.
+- **Base `rhbk-db`** dans le namespace de Keycloak : 3 instances sur 3 nœuds différents, stockage
+  bloc, PostgreSQL 18 (supporté par RHBK 26.6, comme les versions 14 à 17).
+- **Réplication synchrone** : une écriture n'est confirmée qu'une fois présente sur au moins un
+  secondaire.
+- **Keycloak** se connecte au Service `rhbk-db-rw`, qui suit toujours le primaire : après une
+  bascule, rien n'est à reconfigurer. Keycloak passe à 2 pods, avec un pool de 20 connexions et des
+  délais d'expiration courts pour se reconnecter vite.
+- **Sauvegardes** vers un bucket S3 hors du cluster : complète chaque jour, journaux en continu,
+  conservation 7 jours (à faire valider).
+
+### 2.4 Résultats du POC
+
+| Test | Écritures confirmées perdues | Base indisponible | Keycloak indisponible |
+|---|---|---|---|
+| Suppression brutale du pod primaire | 0 | 28 s | 28 s |
+| Redémarrage brutal du nœud du primaire | 0 | 1 min 41 | 90 s, puis 12 s au retour du nœud |
+| Restauration à une date donnée (base de 12 Mo) | — | 64 à 74 s pour la copie, 100 s pour une base complète à 3 instances | — |
+| Migration depuis une base dans un pod (12 Mo) | 0 | 55 s de coupure, bascule de Keycloak comprise | 55 s |
+| Migration depuis une base sur VM (simulée, 12 Mo) | 0 | lecture seule pendant 9 s (17 s pour tout le script) | non mesuré |
+
+Ces durées viennent d'un cluster de démonstration dont tous les nœuds sont dans la même zone, et la
+perte d'un nœud n'a été mesurée qu'une fois. **Elles sont à refaire sur la plateforme cible**
+(section 10). La migration depuis une VM a été simulée par une base PostgreSQL 15 placée hors du
+namespace de Keycloak et jointe seulement par le réseau.
+
+### 2.5 Risques et points d'attention
+
+| Risque | Conséquence | Mesure |
+|---|---|---|
+| Pas de support éditeur sur la base | En cas d'incident, l'équipe d'exploitation est seule | Former l'équipe aux sections 10 à 12 ; faire les tests de la section 10 avant la production ; garder l'option d'un support payant |
+| Plugin de sauvegarde communautaire | Il peut lire les Secrets de tous les namespaces | Validation par l'équipe sécurité |
+| Image PostgreSQL communautaire (Debian) | Les correctifs de sécurité dépendent du projet | Suivre les nouvelles images, les copier dans Artifactory, mettre à jour (section 11) |
+| Cluster sans accès à Internet | Une image copiée sans son empreinte n'est pas trouvée | Copier les images comme à la section 3.3 ; le parcours complet en mode déconnecté n'a pas été testé |
+| Migration depuis la VM | Les connexions à Keycloak échouent pendant la copie ; le `pg_hba.conf` de la VM peut refuser le pod de migration | Fenêtre de maintenance ; vérifier `pg_hba.conf` avant ; retour arrière prêt (section 9) |
+| Perte des deux secondaires | Les écritures attendent, plutôt que de risquer une perte de données | Choix assumé ; surveiller l'état de la base |
+| Seulement 3 workers | Après la perte définitive d'un nœud, la 3e instance reste en attente | Un 4e worker est recommandé |
+| Sauvegardes dans le cluster | Perdues avec le cluster | Bucket S3 **hors** du cluster |
+| Pas encore d'alertes | Une panne de sauvegarde peut passer inaperçue | Alertes à mettre en place avant la production |
+| Montée de version de RHBK | Le délai de 15 s peut couper une longue migration de schéma | Augmenter `socketTimeout` avant la montée de version (section 8.2) |
+
+### 2.6 L'image Keycloak ne change pas
+
+L'image Keycloak du client n'a **pas besoin d'être reconstruite**. Son Containerfile ne fixe qu'une
+option de base de données au moment de la construction, `KC_DB=postgres`, et la nouvelle base est
+toujours PostgreSQL. Le serveur, le pool de connexions et les paramètres de connexion se règlent à
+l'exécution, dans la ressource Keycloak (section 8.2).
+
+### 2.7 À préparer avant la mise en œuvre
+
+1. **Plateforme** : version d'OpenShift, architecture des nœuds, nombre de workers et de zones.
+2. **Stockage** : la StorageClass **bloc** à utiliser (jamais CephFS ni NFS).
+3. **Sauvegardes** : un bucket S3 dédié, hors du cluster, et ses clés ; la durée de conservation.
+4. **Images** : copie des images dans Artifactory (section 3.3).
+5. **Sécurité** : validation du plugin de sauvegarde.
+6. **Base actuelle** : nom de la VM, port, nom de la base, compte de Keycloak ; règles du
+   `pg_hba.conf` et du pare-feu de la VM.
+7. **Planning** : une répétition complète en préproduction, puis une fenêtre de maintenance pour la
+   migration.

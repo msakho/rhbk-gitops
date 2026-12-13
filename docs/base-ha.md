@@ -41,6 +41,7 @@ il n'y a rien à reconfigurer.
 |---|---|---|---|
 | Suppression brutale du pod primaire | 0 | 28 s | 28 s |
 | Redémarrage brutal du nœud du primaire | 0 | 1 min 41 | 90 s, puis 12 s au retour du nœud |
+| Migration depuis une base sur VM (simulée, 12 Mo) | 0 | lecture seule pendant 9 s (17 s pour tout le script) | non mesuré (pas de Keycloak dans la simulation) |
 | Restauration à une date donnée (base de 12 Mo) | — | 64 à 74 s pour la copie, 100 s pour une base complète à 3 instances | — |
 
 À lire avec prudence : la perte du pod donne 27 à 28 s à chaque passage, mais la perte du nœud n'a été
@@ -67,6 +68,10 @@ mesurée qu'une fois avec ces réglages, sur un sandbox dont tous les nœuds son
 - La perte d'un site ou d'une zone.
 - L'installation complète sur un cluster déconnecté (section 2.3) : la copie des images est testée,
   pas le catalogue ni la redirection.
+- La migration depuis une **vraie VM** : elle a été simulée par une base PostgreSQL 15 placée dans
+  un autre namespace et jointe seulement par le réseau, avec un compte Keycloak non administrateur.
+  Le pare-feu et le `pg_hba.conf` de la VM ne sont pas testés, ni la bascule de Keycloak dans ce
+  cas (elle l'est avec une base dans un pod).
 - Les alertes sur la base et ses sauvegardes : à mettre en place avant la production.
 
 ---
@@ -84,7 +89,8 @@ mesurée qu'une fois avec ces réglages, sur un sandbox dont tous les nœuds son
 | cert-manager (pour le plugin) | `oc get csv -A \| grep cert-manager` |
 | Un bucket S3 dédié, **hors du cluster**, et ses clés | — |
 | Accès à `ghcr.io` et au catalogue certifié, **ou** les images dans Artifactory | section 2.3 |
-| RHBK déjà en place, base PostgreSQL 14 à 18 dans un pod | `oc get keycloak -A` |
+| RHBK déjà en place, base actuelle dans un pod **ou sur une VM** | `oc get keycloak -A` |
+| Base sur VM : joignable depuis le namespace de Keycloak (c'est déjà le cas pour Keycloak) et, dans `pg_hba.conf`, ouverte au compte de Keycloak depuis **tous** les workers | section 7.1 |
 | `oc`, `python3` et `curl` sur le poste | — |
 
 ```bash
@@ -109,12 +115,22 @@ ce guide utilise la 18.
 cp tools/ha-db/env.example.sh tools/ha-db/env.sh
 ```
 
-Utilisateur et base actuels, à reporter dans `DBNAME` et `DBUSER` (adapter le pod et le
-namespace) :
+Où est la base actuelle, et avec quel compte Keycloak s'y connecte (adapter le namespace) :
 
 ```bash
-oc exec -n rhbk deploy/postgres-db -- psql -Atc "select datname, datdba::regrole from pg_database where not datistemplate"
+oc get keycloak -n rhbk -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.db}{"\n"}{end}'
 ```
+
+- `host` est un Service du cluster (ex. `postgres-db`) : renseigner `OLD` et laisser `OLDHOST`
+  vide. Base et propriétaire, à reporter dans `DBNAME` et `DBUSER` :
+
+  ```bash
+  oc exec -n rhbk deploy/postgres-db -- psql -Atc "select datname, datdba::regrole from pg_database where not datistemplate"
+  ```
+
+- `host` est une VM : renseigner `OLDHOST` (et `OLDPORT`, `OLDDBNAME` si besoin). `DBUSER` est
+  l'utilisateur du Secret de Keycloak (`KC_SECRET`), `DBNAME` le nom de la base (le même que sur la
+  VM, sauf raison contraire). Si `spec.db` contient `url` au lieu de `host`, adapter la section 7.2.
 
 Puis, **dans chaque terminal** :
 
@@ -661,6 +677,9 @@ tools/ha-db/migrate.sh
 Le script :
 
 1. refuse de continuer si la nouvelle base n'est pas vide ;
+   si la base actuelle est sur une VM, il la joint depuis un pod temporaire `rhbk-db-migrate` du
+   namespace de Keycloak, avec le compte de Keycloak : **aucun compte administrateur ni aucun outil
+   n'est nécessaire sur la VM** ;
 2. passe l'ancienne base **en lecture seule**, pour qu'aucune écriture ne soit oubliée ;
 3. copie les données et garde une copie dans `~/rhbk-db-backup/` — **données sensibles**
    (comptes, empreintes des mots de passe), à protéger ;
@@ -668,6 +687,12 @@ Le script :
 
 En cas d'échec, il rouvre l'ancienne base en écriture et ne bascule rien. En cas de succès,
 l'ancienne base **reste** en lecture seule : enchaîner tout de suite.
+
+Pendant la copie, Keycloak est en lecture seule : les pages s'affichent, mais **les connexions
+échouent**, car chaque connexion écrit une session dans la base.
+
+Base sur VM : si `pg_hba.conf` n'autorise que certains nœuds, le pod temporaire, placé sur un autre
+nœud, est refusé (`no pg_hba.conf entry`). Le script s'arrête alors avant toute modification.
 
 ### 7.2 Basculer Keycloak
 
@@ -719,13 +744,13 @@ curl -s -o /dev/null -w '%{http_code}\n' "$KC_URL/realms/master"
 ```
 
 Attendu : `KC_DB_URL_HOST=rhbk-db-rw` et `200`. Aucune connexion ne doit rester sur l'ancienne
-base :
+base (pod ou VM) :
 
 ```bash
-oc exec -n "$NS" "$OLD" -- psql -Atc "select count(*) from pg_stat_activity where usename='$DBUSER'"
+tools/ha-db/old-db.sh status
 ```
 
-Attendu : `0`. Pour finir, **se connecter à la console d'administration** avec un compte existant.
+Attendu : `read-only for Keycloak: YES` et `open Keycloak sessions: 0`. Pour finir, **se connecter à la console d'administration** avec un compte existant.
 
 ---
 
@@ -734,10 +759,11 @@ Attendu : `0`. Pour finir, **se connecter à la console d'administration** avec 
 L'ancienne base est intacte. **Tout ce qui a été modifié depuis la bascule est perdu.**
 
 ```bash
-oc exec -n "$NS" "$OLD" -- psql -c "ALTER ROLE \"$DBUSER\" RESET default_transaction_read_only"
+tools/ha-db/old-db.sh unfreeze
 ```
 
-Puis remettre l'ancienne valeur de `spec.db.host` (ici `postgres-db`), dans Git ou directement :
+Puis remettre l'ancienne valeur de `spec.db.host` (ici `postgres-db` ; pour une VM, son nom), dans
+Git ou directement :
 
 ```bash
 oc patch keycloak "$KC" -n "$NS" --type merge -p '{"spec":{"db":{"host":"postgres-db"}}}'

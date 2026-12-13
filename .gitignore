@@ -10,3 +10,6 @@ vault-init.json
 
 # Local settings of tools/ha-db
 tools/ha-db/env.sh
+
+# Client document: built from the Red Hat template (confidential), not versioned
+docs/client/*.docx

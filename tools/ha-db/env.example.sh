@@ -7,9 +7,14 @@ export KC_SECRET=rhbk-db-secret                 # Secret holding the current dat
 export KC_SECRET_USER=database-username         #   its key for the user
 export KC_SECRET_PASS=database-password         #   its key for the password
 
-export OLD=deploy/postgres-db                   # current database: pod or Deployment
+# Current database: EITHER a pod of the cluster (OLD) OR a server outside it, a VM for example (OLDHOST)
+export OLD=deploy/postgres-db                   # pod or Deployment (leave OLDHOST empty)
+export OLDHOST=                                 # VM: host name, as in spec.db.host of the Keycloak resource
+export OLDPORT=5432                             #   its port
+export OLDDBNAME=                               #   its database name, if different from DBNAME
+export OLDSSLMODE=prefer                        #   require if the VM only accepts TLS
 export DB=rhbk-db                               # name of the new database cluster
-export DBNAME=rhbk                              # database name (same as the current one)
+export DBNAME=rhbk                              # database name in the new cluster (same as the current one)
 export DBUSER=rhbk                              # database owner (same as the current one)
 export SC=ocs-storagecluster-ceph-rbd           # BLOCK storage class
 export PGIMAGE=ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
