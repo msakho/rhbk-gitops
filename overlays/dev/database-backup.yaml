@@ -26,7 +26,10 @@ spec:
   retentionPolicy: 7d
   configuration:
     destinationPath: s3://rhbk-dev-db-backup/
-    endpointURL: https://s3.openshift-storage.svc:443
+    # Public route of the ODF S3 service: its certificate is trusted by the image, no CA to provide.
+    # (The internal Service needs the service-ca, which CloudNativePG 1.31 no longer mounts in the
+    # database pods.)
+    endpointURL: https://s3-openshift-storage.apps.cluster-nn97p.nn97p.sandbox781.opentlc.com
     s3Credentials:
       accessKeyId:
         name: rhbk-db-backup
@@ -40,9 +43,6 @@ spec:
       compression: gzip
   instanceSidecarConfiguration:
     env:
-      # CA of the cluster-internal certificates (service-ca), present in every pod.
-      - name: AWS_CA_BUNDLE
-        value: /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt
       # S3-compatible storage: no AWS-specific checksums.
       - name: AWS_REQUEST_CHECKSUM_CALCULATION
         value: when_required
