@@ -21,7 +21,10 @@ W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 ap = argparse.ArgumentParser()
 ap.add_argument("template"); ap.add_argument("output")
 ap.add_argument("--client", default="XXX")
-ap.add_argument("--author", default="Red Hat Consulting")
+ap.add_argument("--author", default="Red Hat Consulting", help="lines separated by |")
+ap.add_argument("--version", default="V1.0", help="version of this document")
+ap.add_argument("--changes", default="", help="comment of this version in the versions table (after V1.0)")
+ap.add_argument("--v1-date", default=None, help="date of V1.0 when --version is not V1.0")
 ap.add_argument("--title", default="Base de données PostgreSQL en haute disponibilité pour Red Hat build of Keycloak")
 ap.add_argument("--date", default=datetime.date.today().strftime("%d/%m/%Y"))
 args = ap.parse_args()
@@ -50,6 +53,10 @@ def guide_for_client(md):
     md = md.replace("Sur le sandbox, tout passe par Git et ArgoCD. `rhbk-dev` utilise la base HA ; `rhbk-prod` utilise\nencore son ancienne base.",
                     "Pendant le POC, tout est passé par Git et ArgoCD, avec la même organisation des dépôts que\nchez le client : `rhbk-platform` pour les opérateurs, `rhbk-gitops` pour Keycloak et sa base.")
     md = re.sub(r"\nVariables du sandbox pour `env.sh`.*\Z", "\n", md, flags=re.S)
+    if args.client != "XXX":
+        md = md.replace("le client a peut-être déjà un miroir pour ces deux registres",
+                        f"il existe peut-être déjà un miroir chez {args.client} pour ces deux registres")
+        md = md.replace("### 6.2 Bucket S3\n", f"### 6.2 Bucket S3 (à adapter en fonction des contraintes {args.client})\n")
     return md
 
 # ---------------------------------------------------------------- inline formatting
@@ -249,7 +256,23 @@ def set_para_text(d, old, new):
 
 doc = set_para_text(doc, "Titre du doc", args.title)
 doc = set_para_text(doc, "XXX", args.client)
-doc = set_para_text(doc, "Prepared by:", f"Prepared by: {args.author}")
+doc = set_para_text(doc, "Preparé pour:", "Préparé pour:")
+# author: one paragraph per line, after "Prepared by:" (the template has empty paragraphs there)
+doc = set_para_text(doc, "Prepared by:", "Prepared by: ")
+i = doc.index(">Prepared by: <")
+p_end = doc.index("</w:p>", i) + 6
+empty = re.compile(r"<w:p[ >](?:(?!</w:p>).)*?</w:p>", re.S)
+pos = p_end
+for line in args.author.split("|"):
+    m = empty.match(doc, pos)
+    if not m or text_of(m.group(0)).strip():
+        sys.exit("no empty paragraph left after 'Prepared by:' in the template")
+    p = m.group(0)
+    filled = re.sub(r"(<w:r[ >](?:(?!</w:r>).)*?)(</w:r>)", lambda r: r.group(1) + f'<w:t xml:space="preserve">{esc(line.strip())}</w:t>' + r.group(2), p, count=1, flags=re.S)
+    if filled == p:
+        filled = p.replace("</w:p>", f'<w:r><w:t xml:space="preserve">{esc(line.strip())}</w:t></w:r></w:p>')
+    doc = doc[:m.start()] + filled + doc[m.end():]
+    pos = m.start() + len(filled)
 doc = set_para_text(doc, "Date: ", f"Date: {args.date}")
 
 # table of contents: one field, rebuilt by Word when the document is opened
@@ -281,7 +304,15 @@ for k, v in terms:
 doc = doc[:t_end] + new_rows + doc[t_end:]
 
 # versions table: the initial version is this one
-doc = doc.replace(">11/10/2026<", f">{esc(args.date)}<", 1)
+doc = doc.replace(">11/10/2026<", f">{esc(args.v1_date or args.date)}<", 1)
+if args.version != "V1.0":
+    i = doc.index(">Comments<"); t_end = doc.index("</w:tbl>", i)
+    rows = list(re.finditer(r"<w:tr[ >].*?</w:tr>", doc[i:t_end], flags=re.S))
+    row = rows[1].group(0)  # first empty row after V1.0
+    for val in (args.version, args.date, args.changes):
+        row = re.sub(r"(<w:tc>(?:(?!<w:t[ >]).)*?<w:r[ >](?:(?!</w:r>|<w:t[ >]).)*?)(</w:r>)",
+                     lambda r: r.group(1) + f'<w:t xml:space="preserve">{esc(val)}</w:t>' + r.group(2), row, count=1, flags=re.S)
+    a = i + rows[1].start(); doc = doc[:a] + row + doc[i + rows[1].end():]
 
 # body: everything from the template's "2. Synthèse" heading to the section properties
 start = doc.rfind("<w:p ", 0, doc.index(">2. Synthèse<"))

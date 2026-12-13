@@ -503,22 +503,43 @@ mesurées pendant le POC).
 
 ### 5.1 Compte de la base
 
-Même utilisateur et même mot de passe que la base actuelle, lus dans le Secret de Keycloak (rien
-n'est affiché) :
+Le compte de la nouvelle base doit avoir **le même utilisateur et le même mot de passe** que ceux
+de Keycloak aujourd'hui : la bascule (section 7.2) ne change alors que l'adresse de la base. Le
+compte est créé à partir de valeurs fournies, quel que soit l'endroit où tourne la base actuelle
+(pod ou VM).
+
+**Option A — Vault, avec GitOps (recommandée).** Le Secret de base de données de Keycloak
+(`KC_SECRET`) est créé par un ExternalSecret : le script en reprend le chemin et les clés dans
+Vault, et écrit l'ExternalSecret du nouveau compte. Aucune valeur secrète n'est affichée ni écrite
+dans le fichier.
 
 ```bash
-oc create secret generic "$DB-app" -n "$NS" --type=kubernetes.io/basic-auth --from-literal=username="$(oc get secret "$KC_SECRET" -n "$NS" -o jsonpath="{.data.$KC_SECRET_USER}" | base64 -d)" --from-literal=password="$(oc get secret "$KC_SECRET" -n "$NS" -o jsonpath="{.data.$KC_SECRET_PASS}" | base64 -d)"
+tools/ha-db/db-account.sh vault
 ```
+
+Il affiche le chemin et les clés trouvés dans Vault. Mettre le fichier `rhbk-db-app.yaml` dans Git,
+avec les autres ressources de la base (annexe), ou l'appliquer directement :
 
 ```bash
-oc label secret "$DB-app" -n "$NS" cnpg.io/reload=true
+oc apply -n "$NS" -f "$DB-app.yaml"
 ```
 
-L'utilisateur doit être celui de `DBUSER`. La commande suivante doit répondre `OK` :
+**Option B — valeurs saisies.** Sans Vault, ou si l'option A répond qu'aucun ExternalSecret ne crée
+le Secret de Keycloak : l'utilisateur et le mot de passe sont demandés, sans s'afficher.
 
 ```bash
-[ "$(oc get secret "$DB-app" -n "$NS" -o jsonpath='{.data.username}' | base64 -d)" = "$DBUSER" ] && echo OK || echo "DIFFERENT : corriger DBUSER dans env.sh"
+tools/ha-db/db-account.sh prompt
 ```
+
+**Dans les deux cas, vérifier.** Les trois lignes doivent répondre `identical` :
+
+```bash
+tools/ha-db/db-account.sh check
+```
+
+`DIFFERENT` sur l'utilisateur : corriger `DBUSER` dans `env.sh`, ou le compte. `DIFFERENT` sur le
+mot de passe : corriger le compte avant de continuer, sinon Keycloak ne pourra plus se connecter
+après la bascule.
 
 ### 5.2 Bucket S3
 

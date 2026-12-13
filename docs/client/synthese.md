@@ -3,8 +3,7 @@
 ### 2.1 Contexte et objectif
 
 Red Hat build of Keycloak (RHBK) 26.6 a été migré d'une VM vers OpenShift, et il est déployé en
-GitOps (ArgoCD). Sa base PostgreSQL est restée sur une VM : une seule instance, hors de GitOps.
-Si cette VM s'arrête, plus aucune connexion ni délivrance de jeton n'est possible.
+GitOps (ArgoCD). Sa base PostgreSQL est restée sur une VM, hors de GitOps.
 
 L'objectif est de passer cette base sur OpenShift, **en GitOps elle aussi** :
 
@@ -94,7 +93,8 @@ l'exécution, dans la ressource Keycloak (section 8.2).
 3. **Sauvegardes** : un bucket S3 dédié, hors du cluster, et ses clés ; la durée de conservation.
 4. **Images** : copie des images dans Artifactory (section 3.3).
 5. **Sécurité** : validation des droits de l'opérateur et du plugin de sauvegarde (section 5).
-6. **Base actuelle** : nom de la VM, port, nom de la base, compte de Keycloak ; règles du
+6. **Base actuelle** : nom de la VM, port, nom de la base ; compte de Keycloak dans Vault, retrouvé
+   par le script de la section 6.1 ; règles du
    `pg_hba.conf` et du pare-feu de la VM.
 7. **Planning** : une répétition complète en préproduction, puis une fenêtre de maintenance pour la
    migration.
