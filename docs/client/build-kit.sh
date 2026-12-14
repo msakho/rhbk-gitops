@@ -10,6 +10,11 @@ MANIFEST_SHA=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 A=$T/rhbk-ha-db; mkdir -p "$A/tools"
 cp -R "$ROOT/tools/ha-db" "$A/tools/"; rm -f "$A/tools/ha-db/env.sh"
+# References to the guide of the POC become references to the client document.
+sed -i.bak 's#(guide docs/base-ha.md, step 7)#(guide, section 8.2)#' "$A/tools/ha-db/migrate.sh"
+sed -i.bak 's#(rollback, guide docs/base-ha.md, step 8)#(rollback, guide, section 9)#' "$A/tools/ha-db/old-db.sh"
+rm -f "$A"/tools/ha-db/*.bak
+if grep -rn 'base-ha.md' "$A/tools"; then echo "references to docs/base-ha.md left in the scripts" >&2; exit 1; fi
 cp -R "$HERE/kit/." "$A/"
 P=$A/gitops/depot-operateurs/operators/cnpg-barman-plugin/manifest.yaml
 curl -fsSL -o "$P" "$MANIFEST_URL"
