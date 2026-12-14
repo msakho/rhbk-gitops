@@ -19,7 +19,7 @@ l'organisation des dépôts existants.
 | Fichier | Section |
 |---|---|
 | `env.example.sh` : à copier en `env.sh` et à compléter, puis `source tools/ha-db/env.sh` dans chaque terminal | 3.2 |
-| `images.txt`, `mirror-images.sh` : images à copier dans Artifactory | 3.3 |
+| `images.txt`, `mirror-images.sh` : images à copier dans Quay | 3.3 |
 | `db-account.sh` : compte de la nouvelle base, depuis Vault, et vérification | 6.1, 6.6 |
 | `migrate.sh` : copie des données de la VM vers la nouvelle base | 8.1 |
 | `old-db.sh` : état de l'ancienne base, retour en écriture | 8.3, 9 |

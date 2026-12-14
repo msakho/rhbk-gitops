@@ -6,7 +6,7 @@
 # backups after each upgrade (guide, section 11 "Mettre à jour").
 # To upgrade: oc get installplan -n cnpg-system, then
 #   oc patch installplan <name> -n cnpg-system --type merge -p '{"spec":{"approved":true}}'
-# startingCSV: version whose images are copied into Artifactory (tools/ha-db/images.txt).
+# startingCSV: version whose images are copied into the internal registry (Quay) (tools/ha-db/images.txt).
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:

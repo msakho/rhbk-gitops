@@ -20,7 +20,7 @@ export SC=ocs-storagecluster-ceph-rbd           # BLOCK storage class
 export PGIMAGE=ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
 
 # Disconnected cluster only (guide, section 2.3)
-export REG=artifactory.example.com/docker-rhbk    # internal registry, with the path, without https://
+export REG=quay.example.com                      # internal registry (Quay host, or host/path), without https://
 export CATALOG=certified-operators              # OpenShift catalog that contains cloudnative-pg
 
 export S3_URL=https://s3.example.com            # S3 endpoint

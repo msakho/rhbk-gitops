@@ -10,7 +10,7 @@
 | Stockage **bloc** (Ceph RBD, vSphere CSI, EBS…), jamais CephFS ni NFS | `oc get storageclass` |
 | cert-manager (pour le plugin) | `oc get csv -A \| grep cert-manager` |
 | Un bucket S3 dédié, **hors du cluster**, et ses clés | — |
-| Accès à `ghcr.io` et au catalogue certifié, **ou** les images dans Artifactory | section 3.3 |
+| Accès à `ghcr.io` et au catalogue certifié, **ou** les images dans Quay | section 3.3 |
 | RHBK déjà en place, base actuelle dans un pod **ou sur une VM** | `oc get keycloak -A` |
 | Base sur VM : joignable depuis le namespace de Keycloak (c'est déjà le cas pour Keycloak) et, dans `pg_hba.conf`, ouverte au compte de Keycloak depuis **tous** les workers | section 8.1 |
 | GitOps : accès en écriture au dépôt des opérateurs et à celui de Keycloak | — |
@@ -63,18 +63,18 @@ Puis, **dans chaque terminal** :
 source tools/ha-db/env.sh
 ```
 
-### 3.3 Cluster sans accès à Internet : images à copier dans Artifactory
+### 3.3 Cluster sans accès à Internet : images à copier dans Quay
 
 À faire **avant** la section 4. Sur un cluster qui accède à Internet, passer directement à la
 section 4 : les manifestes sont les mêmes dans les deux cas, seul un miroir redirige les
-téléchargements vers Artifactory.
+téléchargements vers Quay.
 
 #### Les images
 
 Toutes existent en amd64 et arm64. Les empreintes (`sha256`) sont figées : ce sont celles du POC,
 et celles des fichiers de l'archive.
 
-| # | Image à récupérer | Version | Chemin dans Artifactory | Rôle |
+| # | Image à récupérer | Version | Chemin dans Quay (après `$REG/`) | Rôle |
 |---|---|---|---|---|
 | 1 | `ghcr.io/cloudnative-pg/cloudnative-pg` | 1.30.2 | `cloudnative-pg/cloudnative-pg` | opérateur, et démarrage de chaque instance |
 | 2 | `ghcr.io/cloudnative-pg/postgresql` | `18.7-202612070809-standard-trixie` | `cloudnative-pg/postgresql` | PostgreSQL, et sonde des tests |
@@ -99,16 +99,27 @@ empreinte. Les images 1 à 5 sont listées dans `tools/ha-db/images.txt`.
 
 Non compris dans cette liste : RHBK et cert-manager, supposés déjà installés, et l'image Keycloak.
 
-#### Ce qu'Artifactory doit permettre
+#### Ce que Quay doit permettre
 
-À transmettre à l'équipe qui l'administre :
+À transmettre à l'équipe qui l'administre. Dans `env.sh`, `REG` est l'hôte de Quay seul, sans
+chemin (ex. `quay.example.com`) : les images arrivent dans les organisations ci-dessous.
 
-- un dépôt **Docker**, lisible depuis les nœuds OpenShift ;
-- **garder les empreintes** : copier l'image multi-architecture entière. Une copie d'une seule
-  architecture (`docker pull` puis `docker push`) change l'empreinte, et l'image devient
-  introuvable pour OpenShift ;
-- ou bien un dépôt *remote* qui relaie `ghcr.io` et `registry.connect.redhat.com` : dans ce cas,
-  la copie ci-dessous est inutile.
+- les **organisations** `cloudnative-pg`, `enterprisedb` et, si le catalogue doit être copié,
+  `redhat`. Quay crée les dépôts à la première copie, pas les organisations ;
+- un **compte robot en écriture** sur ces organisations, pour la copie (`podman login` ci-dessous) ;
+- un **compte robot en lecture** dans le pull secret du cluster : les dépôts créés par une copie
+  sont privés ;
+- **garder les empreintes** : copier l'image multi-architecture entière, comme le fait
+  `mirror-images.sh`. Une copie d'une seule architecture (`docker pull` puis `docker push`) change
+  l'empreinte, et l'image devient introuvable pour OpenShift.
+
+Pour tout ranger sous une seule organisation (ex. `REG=quay.example.com/rhbk`), les chemins
+deviennent imbriqués (`rhbk/cloudnative-pg/postgresql`) : Quay doit alors accepter les noms de
+dépôt imbriqués, à vérifier avec son administrateur.
+
+Si {client} copie déjà ses opérateurs Red Hat dans Quay (avec `oc-mirror`), un catalogue et des
+miroirs existent sans doute : les vérifications « Le catalogue d'opérateurs » et « Rediriger
+OpenShift vers Quay » ci-dessous le montrent.
 
 #### Copier les images
 
@@ -123,7 +134,7 @@ export REGISTRY_AUTH=$HOME/rhbk-registry-auth.json
 podman login --authfile "$REGISTRY_AUTH" registry.connect.redhat.com && podman login --authfile "$REGISTRY_AUTH" registry.redhat.io && podman login --authfile "$REGISTRY_AUTH" "${REG%%/*}"
 ```
 
-**Si un poste accède à la fois à Internet et à Artifactory** :
+**Si un poste accède à la fois à Internet et à Quay** :
 
 ```bash
 tools/ha-db/mirror-images.sh copy "$REG"
@@ -187,7 +198,7 @@ Les copies finies, supprimer le fichier d'identifiants :
 rm "$REGISTRY_AUTH"
 ```
 
-#### Rediriger OpenShift vers Artifactory
+#### Rediriger OpenShift vers Quay
 
 D'abord, regarder ce qui existe : il existe peut-être déjà un miroir chez {client} pour ces deux registres.
 
@@ -227,14 +238,14 @@ oc get machineconfigpool
 
 #### Vérifier l'accès
 
-Le cluster doit connaître Artifactory. Cette commande n'affiche que les **noms** des registres, et
-celui d'Artifactory doit y figurer (inutile si la lecture est anonyme) :
+Le cluster doit connaître Quay. Cette commande n'affiche que les **noms** des registres, et
+celui de Quay doit y figurer (inutile si la lecture est anonyme) :
 
 ```bash
 oc get secret pull-secret -n openshift-config -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | python3 -c 'import json,sys; print(*json.load(sys.stdin)["auths"], sep="\n")'
 ```
 
-Si Artifactory a un certificat d'une autorité privée, elle doit être déclarée :
+Si Quay a un certificat d'une autorité privée, elle doit être déclarée :
 
 ```bash
 oc get image.config.openshift.io cluster -o jsonpath='{.spec.additionalTrustedCA}{"\n"}'
@@ -313,7 +324,7 @@ modifier, et les correctifs appliqués par `kustomization.yaml` :
 | Correctif | Pourquoi |
 |---|---|
 | Retrait de l'UID fixe | refusé par OpenShift, qui attribue l'UID lui-même |
-| Images désignées par leur empreinte | le miroir d'OpenShift ne redirige vers Artifactory que les images désignées ainsi |
+| Images désignées par leur empreinte | le miroir d'OpenShift ne redirige vers Quay que les images désignées ainsi |
 | `WATCH_NAMESPACE` et `rolebindings.yaml` | **droits limités au namespace de la base** |
 | Suppression de la ClusterRoleBinding `plugin-barman-cloud-binding` | le manifeste officiel donne au plugin des droits sur les Secrets, Roles et RoleBindings de **tous** les namespaces du cluster |
 
@@ -831,7 +842,7 @@ Attendu : `True`.
 | Coupure de plusieurs minutes en ajoutant les sauvegardes | le primaire sans archivage est redémarré sur place, sans bascule | activer les sauvegardes dès la création |
 | Après une bascule, Keycloak reste `0/1`, `acquisition timeout` dans ses logs | pool de connexions saturé | `poolMaxSize: 20` ; en urgence, redémarrer ses pods |
 | `barman-cloud` refusé par OpenShift (SCC) | UID fixe dans le manifeste officiel | correctif de la section 5 |
-| `ImagePullBackOff` | image absente d'Artifactory, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 3.3 |
+| `ImagePullBackOff` | image absente de Quay, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 3.3 |
 | Le CSV de l'opérateur n'apparaît pas (cluster déconnecté) | catalogue ou paquet OLM (images 5 et 6) inaccessibles | `oc get catalogsource,pods -n openshift-marketplace` ; `oc describe installplan -n cnpg-system` |
 | `ContinuousArchiving` à `False` | S3 injoignable, clés ou certificat | logs : commande ci-dessous |
 | `SSL validation failed … No such file or directory` dans ces logs | le fichier de certificat indiqué n'existe plus dans le pod (ex. `service-ca.crt` après le passage en 1.31) | `endpointCA` dans un Secret, ou un point d'accès S3 au certificat public, puis redémarrer les instances |

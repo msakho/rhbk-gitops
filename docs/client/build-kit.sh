@@ -13,6 +13,7 @@ cp -R "$ROOT/tools/ha-db" "$A/tools/"; rm -f "$A/tools/ha-db/env.sh"
 # References to the guide of the POC become references to the client document.
 sed -i.bak 's#(guide docs/base-ha.md, step 7)#(guide, section 8.2)#' "$A/tools/ha-db/migrate.sh"
 sed -i.bak 's#(rollback, guide docs/base-ha.md, step 8)#(rollback, guide, section 9)#' "$A/tools/ha-db/old-db.sh"
+sed -i.bak 's#(guide, section 2.3)#(guide, section 3.3)#' "$A/tools/ha-db/env.example.sh"
 rm -f "$A"/tools/ha-db/*.bak
 if grep -rn 'base-ha.md' "$A/tools"; then echo "references to docs/base-ha.md left in the scripts" >&2; exit 1; fi
 cp -R "$HERE/kit/." "$A/"

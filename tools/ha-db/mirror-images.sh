@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies the images of images.txt to an internal registry (Artifactory...), keeping their digests.
+# Copies the images of images.txt to an internal registry (Quay, Artifactory...), keeping their digests.
 #   mirror-images.sh copy   <registry/path>   from a machine that reaches both sides
 #   mirror-images.sh save   <directory>       from a machine with Internet access
 #   mirror-images.sh load   <directory> <registry/path>   from a machine of the internal network
