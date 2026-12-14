@@ -1,0 +1,10 @@
+# AllNamespaces mode: no targetNamespaces.
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: cnpg-system
+  namespace: cnpg-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  upgradeStrategy: Default

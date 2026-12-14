@@ -1,0 +1,16 @@
+# Rights of the Barman Cloud plugin, limited to the namespaces of the databases: one RoleBinding
+# per namespace listed in WATCH_NAMESPACE (kustomization.yaml). It grants the plugin's ClusterRole
+# (Secrets, ObjectStores, Roles, RoleBindings...) in that namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: plugin-barman-cloud
+  namespace: CHANGEME_NAMESPACE
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: plugin-barman-cloud
+subjects:
+  - kind: ServiceAccount
+    name: plugin-barman-cloud
+    namespace: cnpg-system

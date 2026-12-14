@@ -1,0 +1,51 @@
+# Barman Cloud plugin of CloudNativePG v0.16.0: backups and WAL archiving to S3.
+# manifest.yaml: official manifest of the release, copied here (cluster without Internet access).
+# Must be in the namespace of the CloudNativePG operator. Needs cert-manager.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - manifest.yaml
+  # Rights of the plugin limited to the namespaces of the databases (see the last two patches).
+  - rolebindings.yaml
+patches:
+  # OpenShift assigns the UID itself (SCC restricted-v2): no fixed UID.
+  - target:
+      kind: Deployment
+      name: barman-cloud
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/securityContext/runAsUser
+      - op: remove
+        path: /spec/template/spec/containers/0/securityContext/runAsGroup
+  # Images by digest (the mirror of the disconnected cluster redirects digests only).
+  - target:
+      kind: Secret
+    patch: |-
+      - op: remove
+        path: /data/SIDECAR_IMAGE
+      - op: add
+        path: /stringData
+        value:
+          SIDECAR_IMAGE: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+  # Only the namespaces of the databases are handled (comma-separated list). Keep in step with
+  # rolebindings.yaml: a namespace listed here without its RoleBinding cannot be backed up.
+  - target:
+      kind: Deployment
+      name: barman-cloud
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: WATCH_NAMESPACE
+          value: CHANGEME_NAMESPACE
+  # The official manifest grants its rights (Secrets, Roles, RoleBindings) in EVERY namespace of
+  # the cluster: replaced by the RoleBindings of rolebindings.yaml.
+  - patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: plugin-barman-cloud-binding
+images:
+  - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
+    digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882

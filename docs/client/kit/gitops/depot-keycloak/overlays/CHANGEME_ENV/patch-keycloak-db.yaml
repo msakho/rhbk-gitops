@@ -1,0 +1,23 @@
+# Patch of the Keycloak resource (JSON 6902), at the switch (guide, section 8.2).
+# Keycloak uses the high-availability database: this Service always points to the primary.
+- op: replace
+  path: /spec/db/host
+  value: rhbk-db-rw
+# Pool of 20 connections per pod (pods x 20 must stay under the database limit, 100).
+# With 5, a database failover can deadlock Keycloak: all connections held by requests waiting
+# for a lock whose owner waits for a connection.
+# "add" also works if poolMaxSize is already set.
+- op: add
+  path: /spec/db/poolMaxSize
+  value: 20
+# Connections cut by a node failure are dropped after 15 s instead of hanging (JDBC driver).
+# Also applies to SQL statements: raise it during a version upgrade that migrates a large database.
+- op: add
+  path: /spec/additionalOptions/-
+  value:
+    name: db-url-properties
+    value: "?connectTimeout=5&socketTimeout=15&tcpKeepAlive=true"
+# Two Keycloak pods: one stays available if the other is lost.
+- op: add
+  path: /spec/instances
+  value: 2

@@ -1,0 +1,19 @@
+# CloudNativePG operator (all namespaces): PostgreSQL in high availability.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-operator
+  namespace: openshift-gitops          # namespace of ArgoCD
+spec:
+  project: CHANGEME_ARGOCD_PROJECT     # must allow the cluster-scoped resources (guide, section 13)
+  source:
+    repoURL: CHANGEME_OPERATORS_REPO_URL
+    targetRevision: main               # branch
+    path: operators/cnpg                 # folder of these files in the repository
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system
+  syncPolicy:
+    # Manual sync: review the differences, then Sync.
+    syncOptions:
+      - ServerSideApply=true           # CRDs too large for a client-side apply

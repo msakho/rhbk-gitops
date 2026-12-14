@@ -1,0 +1,915 @@
+## 3. Avant de commencer
+
+### 3.1 Prérequis
+
+| Prérequis | Vérification |
+|---|---|
+| Droits d'administrateur du cluster | `oc auth can-i '*' '*'` répond `yes` |
+| 3 workers au moins, 4 de préférence | `oc get nodes` |
+| Architecture amd64 ou arm64 | commande ci-dessous |
+| Stockage **bloc** (Ceph RBD, vSphere CSI, EBS…), jamais CephFS ni NFS | `oc get storageclass` |
+| cert-manager (pour le plugin) | `oc get csv -A \| grep cert-manager` |
+| Un bucket S3 dédié, **hors du cluster**, et ses clés | — |
+| Accès à `ghcr.io` et au catalogue certifié, **ou** les images dans Artifactory | section 3.3 |
+| RHBK déjà en place, base actuelle dans un pod **ou sur une VM** | `oc get keycloak -A` |
+| Base sur VM : joignable depuis le namespace de Keycloak (c'est déjà le cas pour Keycloak) et, dans `pg_hba.conf`, ouverte au compte de Keycloak depuis **tous** les workers | section 8.1 |
+| GitOps : accès en écriture au dépôt des opérateurs et à celui de Keycloak | — |
+| ArgoCD : un projet qui autorise les ressources de la section 13 | `oc get appproject -n openshift-gitops` |
+| External Secrets Operator, déjà utilisé par Keycloak, et accès à Vault | `oc get clustersecretstore` |
+| `oc`, `python3` et `curl` sur le poste | — |
+
+```bash
+oc get nodes -o 'custom-columns=NOM:.metadata.name,ARCH:.status.nodeInfo.architecture,ZONE:.metadata.labels.topology\.kubernetes\.io/zone'
+```
+
+```bash
+oc get packagemanifest cloudnative-pg -n openshift-marketplace -o jsonpath='{.status.catalogSource}{" "}{.status.defaultChannel}{"\n"}'
+```
+
+Attendu : `certified-operators stable-v1`. Ne pas confondre avec `cloud-native-postgresql`, la
+version d'EDB, qui demande une licence.
+
+PostgreSQL 14 à 18 sont [supportés avec RHBK 26.6](https://access.redhat.com/articles/7033107) ;
+ce guide utilise la 18.
+
+### 3.2 Variables
+
+À adapter dans `env.sh` (aucun secret dans ce fichier) :
+
+```bash
+cp tools/ha-db/env.example.sh tools/ha-db/env.sh
+```
+
+Où est la base actuelle, et avec quel compte Keycloak s'y connecte (adapter le namespace) :
+
+```bash
+oc get keycloak -n rhbk -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.db}{"\n"}{end}'
+```
+
+- `host` est un Service du cluster (ex. `postgres-db`) : renseigner `OLD` et laisser `OLDHOST`
+  vide. Base et propriétaire, à reporter dans `DBNAME` et `DBUSER` :
+
+  ```bash
+  oc exec -n rhbk deploy/postgres-db -- psql -Atc "select datname, datdba::regrole from pg_database where not datistemplate"
+  ```
+
+- `host` est une VM : renseigner `OLDHOST` (et `OLDPORT`, `OLDDBNAME` si besoin). `DBUSER` est
+  l'utilisateur du Secret de Keycloak (`KC_SECRET`), `DBNAME` le nom de la base (le même que sur la
+  VM, sauf raison contraire). Si `spec.db` contient `url` au lieu de `host`, adapter la section 8.2.
+
+Puis, **dans chaque terminal** :
+
+```bash
+source tools/ha-db/env.sh
+```
+
+### 3.3 Cluster sans accès à Internet : images à copier dans Artifactory
+
+À faire **avant** la section 4. Sur un cluster qui accède à Internet, passer directement à la
+section 4 : les manifestes sont les mêmes dans les deux cas, seul un miroir redirige les
+téléchargements vers Artifactory.
+
+#### Les images
+
+Toutes existent en amd64 et arm64. Les empreintes (`sha256`) sont figées : ce sont celles du POC,
+et celles des fichiers de l'archive.
+
+| # | Image à récupérer | Version | Chemin dans Artifactory | Rôle |
+|---|---|---|---|---|
+| 1 | `ghcr.io/cloudnative-pg/cloudnative-pg` | 1.30.2 | `cloudnative-pg/cloudnative-pg` | opérateur, et démarrage de chaque instance |
+| 2 | `ghcr.io/cloudnative-pg/postgresql` | `18.7-202612070809-standard-trixie` | `cloudnative-pg/postgresql` | PostgreSQL, et sonde des tests |
+| 3 | `ghcr.io/cloudnative-pg/plugin-barman-cloud` | v0.16.0 | `cloudnative-pg/plugin-barman-cloud` | plugin de sauvegarde |
+| 4 | `ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar` | v0.16.0 | `cloudnative-pg/plugin-barman-cloud-sidecar` | sauvegarde, dans chaque pod de base |
+| 5 | `registry.connect.redhat.com/enterprisedb/cloudnative-pg` | paquet OLM 1.30.2 | `enterprisedb/cloudnative-pg` | description de l'opérateur pour OpenShift |
+| 6 | `registry.redhat.io/redhat/certified-operator-index` | `v4.20` : **prendre la version d'OpenShift de {client}** | `redhat/certified-operator-index` | catalogue, **si** {client} n'en a pas déjà une copie |
+
+| # | Empreinte |
+|---|---|
+| 1 | `sha256:874a94c80994dda2fb16e5144c695829afbb77a0e381b573ea71626050b6e0f0` |
+| 2 | `sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f` |
+| 3 | `sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882` |
+| 4 | `sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0` |
+| 5 | `sha256:3a36205a7a6c99d94c788718f95615c523fb7bf347a14d328573e1e1f671525b` |
+
+Pour la 1, l'étiquette publique `1.30.2` désigne une **autre** variante : la récupérer par son
+empreinte. Les images 1 à 5 sont listées dans `tools/ha-db/images.txt`.
+
+À récupérer aussi, ce n'est pas une image : le
+[manifeste du plugin](https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml).
+
+Non compris dans cette liste : RHBK et cert-manager, supposés déjà installés, et l'image Keycloak.
+
+#### Ce qu'Artifactory doit permettre
+
+À transmettre à l'équipe qui l'administre :
+
+- un dépôt **Docker**, lisible depuis les nœuds OpenShift ;
+- **garder les empreintes** : copier l'image multi-architecture entière. Une copie d'une seule
+  architecture (`docker pull` puis `docker push`) change l'empreinte, et l'image devient
+  introuvable pour OpenShift ;
+- ou bien un dépôt *remote* qui relaie `ghcr.io` et `registry.connect.redhat.com` : dans ce cas,
+  la copie ci-dessous est inutile.
+
+#### Copier les images
+
+Compte Red Hat nécessaire pour `registry.redhat.io` et `registry.connect.redhat.com`. Les mots de
+passe sont demandés, sans s'afficher :
+
+```bash
+export REGISTRY_AUTH=$HOME/rhbk-registry-auth.json
+```
+
+```bash
+podman login --authfile "$REGISTRY_AUTH" registry.connect.redhat.com && podman login --authfile "$REGISTRY_AUTH" registry.redhat.io && podman login --authfile "$REGISTRY_AUTH" "${REG%%/*}"
+```
+
+**Si un poste accède à la fois à Internet et à Artifactory** :
+
+```bash
+tools/ha-db/mirror-images.sh copy "$REG"
+```
+
+**Sinon**, en deux temps. Sur un poste relié à Internet :
+
+```bash
+tools/ha-db/mirror-images.sh save images-rhbk
+```
+
+Transférer le dossier `images-rhbk`, puis, sur un poste du réseau interne :
+
+```bash
+tools/ha-db/mirror-images.sh load images-rhbk "$REG"
+```
+
+Dans les deux cas, contrôler (attendu : `OK` pour les 5 images) :
+
+```bash
+tools/ha-db/mirror-images.sh check "$REG"
+```
+
+#### Le catalogue d'opérateurs
+
+{client} en a peut-être déjà une copie. La commande suivante indique le catalogue qui contient
+CloudNativePG :
+
+```bash
+oc get packagemanifest cloudnative-pg -n openshift-marketplace -o jsonpath='{.status.catalogSource}{"\n"}'
+```
+
+- **Elle répond un nom** : le mettre dans `CATALOG` (`env.sh`). C'est tout.
+- **`NotFound`** : copier le catalogue (image 6), avec la version d'OpenShift de {client} :
+
+```bash
+OCP=v$(oc get clusterversion version -o jsonpath='{.status.desired.version}' | cut -d. -f1,2); oc image mirror -a "$REGISTRY_AUTH" --keep-manifest-list=true --filter-by-os='.*' "registry.redhat.io/redhat/certified-operator-index:$OCP=$REG/redhat/certified-operator-index:$OCP"
+```
+
+Le déclarer, puis mettre `CATALOG=certified-operators-interne` dans `env.sh` :
+
+```bash
+oc apply -f - <<E
+apiVersion: operators.coreos.com/v1alpha1
+kind: CatalogSource
+metadata:
+  name: certified-operators-interne
+  namespace: openshift-marketplace
+spec:
+  sourceType: grpc
+  image: $REG/redhat/certified-operator-index:$OCP
+  displayName: Certified operators (interne)
+  grpcPodConfig:
+    securityContextConfig: restricted
+E
+```
+
+Les copies finies, supprimer le fichier d'identifiants :
+
+```bash
+rm "$REGISTRY_AUTH"
+```
+
+#### Rediriger OpenShift vers Artifactory
+
+D'abord, regarder ce qui existe : il existe peut-être déjà un miroir chez {client} pour ces deux registres.
+
+```bash
+oc get imagedigestmirrorset,imagetagmirrorset,imagecontentsourcepolicy
+```
+
+Sinon, le créer :
+
+```bash
+oc apply -f - <<E
+apiVersion: config.openshift.io/v1
+kind: ImageDigestMirrorSet
+metadata:
+  name: cloudnative-pg
+spec:
+  imageDigestMirrors:
+    - source: ghcr.io/cloudnative-pg
+      mirrors:
+        - $REG/cloudnative-pg
+    - source: registry.connect.redhat.com/enterprisedb
+      mirrors:
+        - $REG/enterprisedb
+E
+```
+
+> **À faire valider par l'administrateur du cluster** : c'est un réglage de tous les nœuds. La
+> création d'un `ImageDigestMirrorSet` ne doit pas les redémarrer, mais le **modifier ou le
+> supprimer** peut le faire. Ce guide n'utilise pas d'`ImageTagMirrorSet`, dont la création
+> redémarre les nœuds : toutes les images sont donc désignées par empreinte.
+
+Attendre que les nœuds l'aient pris en compte (`UPDATED` à `True`) :
+
+```bash
+oc get machineconfigpool
+```
+
+#### Vérifier l'accès
+
+Le cluster doit connaître Artifactory. Cette commande n'affiche que les **noms** des registres, et
+celui d'Artifactory doit y figurer (inutile si la lecture est anonyme) :
+
+```bash
+oc get secret pull-secret -n openshift-config -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | python3 -c 'import json,sys; print(*json.load(sys.stdin)["auths"], sep="\n")'
+```
+
+Si Artifactory a un certificat d'une autorité privée, elle doit être déclarée :
+
+```bash
+oc get image.config.openshift.io cluster -o jsonpath='{.spec.additionalTrustedCA}{"\n"}'
+```
+
+Test réel, sur un nœud (il télécharge l'image PostgreSQL, comme le fera la base) :
+
+```bash
+oc run test-image -n "$NS" --image="$PGIMAGE" --restart=Never --command -- postgres --version; oc wait --for=jsonpath='{.status.phase}'=Succeeded pod/test-image -n "$NS" --timeout=180s && oc logs test-image -n "$NS"; oc delete pod test-image -n "$NS"
+```
+
+Attendu : `postgres (PostgreSQL) 18.7`.
+
+Le CatalogSource et l'ImageDigestMirrorSet sont des réglages du cluster : s'ils sont gérés en
+GitOps par l'équipe de la plateforme, les ajouter à son dépôt plutôt que de les créer avec `oc apply`.
+Le manifeste du plugin est déjà dans l'archive (section 5) : rien à télécharger.
+
+---
+
+## 4. Installer l'opérateur
+
+Tout passe par Git et ArgoCD. Les fichiers sont fournis dans l'archive, dossier `gitops/` (voir son
+`README.md`). Les valeurs à remplacer commencent par `CHANGEME`. Deux dépôts sont concernés : le
+**dépôt des opérateurs** et le **dépôt de Keycloak**, à adapter à l'organisation existante. Les
+droits nécessaires dans ArgoCD sont décrits en section 13.
+
+1. Copier `gitops/depot-operateurs/operators/cnpg/` dans le dépôt des opérateurs. Dans
+   `subscription.yaml`, remplacer `CHANGEME_CATALOG` par la valeur de `CATALOG` (section 3.3).
+2. Copier `gitops/depot-operateurs/argocd/applications/cnpg-operator.yaml` là où sont déclarées les
+   autres Applications ArgoCD, et y renseigner `CHANGEME_OPERATORS_REPO_URL`,
+   `CHANGEME_ARGOCD_PROJECT` et, si besoin, `path`.
+3. Pousser, puis synchroniser l'Application `cnpg-operator` dans ArgoCD.
+
+Ce que ces fichiers installent :
+
+| Fichier | Contenu |
+|---|---|
+| `namespace.yaml` | namespace `cnpg-system` |
+| `operatorgroup.yaml` | l'opérateur surveille tous les namespaces |
+| `subscription.yaml` | opérateur `cloudnative-pg`, canal `stable-v1`, version `1.30.2` (`startingCSV`, celle des images de la section 3.3), mises à jour en approbation `Manual` |
+
+`Manual` : une mise à jour de l'opérateur redémarre les instances une par une, avec une courte
+bascule. On choisit donc quand elle a lieu. L'installation elle-même doit être approuvée, une fois,
+en dehors de Git :
+
+```bash
+oc get installplan -n cnpg-system
+```
+
+```bash
+oc get installplan -n cnpg-system -o name | xargs -I{} oc patch {} -n cnpg-system --type merge -p '{"spec":{"approved":true}}'
+```
+
+Vérifier, après une minute :
+
+```bash
+oc get csv,pods -n cnpg-system
+```
+
+Attendu : `cloudnative-pg.v1.30.2` en `Succeeded` et le pod `cnpg-controller-manager` en `Running`.
+
+---
+
+## 5. Installer le plugin de sauvegarde
+
+1. Copier `gitops/depot-operateurs/operators/cnpg-barman-plugin/` dans le dépôt des opérateurs,
+   et remplacer `CHANGEME_NAMESPACE` par le namespace de la base (`NS`) dans `kustomization.yaml`
+   et `rolebindings.yaml`.
+2. Copier `gitops/depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml`, et le renseigner
+   comme celui de l'opérateur.
+3. Pousser, puis synchroniser l'Application `cnpg-barman-plugin`, **après** `cnpg-operator`.
+
+Le dossier contient le manifeste officiel du plugin (`manifest.yaml`, version 0.16.0), à ne pas
+modifier, et les correctifs appliqués par `kustomization.yaml` :
+
+| Correctif | Pourquoi |
+|---|---|
+| Retrait de l'UID fixe | refusé par OpenShift, qui attribue l'UID lui-même |
+| Images désignées par leur empreinte | le miroir d'OpenShift ne redirige vers Artifactory que les images désignées ainsi |
+| `WATCH_NAMESPACE` et `rolebindings.yaml` | **droits limités au namespace de la base** |
+| Suppression de la ClusterRoleBinding `plugin-barman-cloud-binding` | le manifeste officiel donne au plugin des droits sur les Secrets, Roles et RoleBindings de **tous** les namespaces du cluster |
+
+Plusieurs bases dans des namespaces différents : les lister dans `WATCH_NAMESPACE`, séparés par
+des virgules, et ajouter un RoleBinding par namespace dans `rolebindings.yaml`. Un namespace absent
+de l'un ou de l'autre ne peut pas être sauvegardé.
+
+Vérifier :
+
+```bash
+oc rollout status deploy/barman-cloud -n cnpg-system && oc get certificate -n cnpg-system
+```
+
+Attendu : déploiement terminé, 2 certificats `True`. Puis les droits : `yes` pour le namespace de
+la base, `no` ailleurs.
+
+```bash
+for n in "$NS" openshift-config; do echo "$n: $(oc auth can-i list secrets -n "$n" --as=system:serviceaccount:cnpg-system:plugin-barman-cloud)"; done
+```
+
+`yes` partout : le plugin avait été installé avant, sans limitation, et sa liaison est restée.
+La supprimer :
+
+```bash
+oc delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found
+```
+
+---
+
+## 6. Créer la base
+
+Les fichiers de cette section vont dans le **dépôt de Keycloak** : le dossier
+`gitops/depot-keycloak/base/database/` à côté des autres bases kustomize, et les fichiers de
+`gitops/depot-keycloak/overlays/CHANGEME_ENV/` dans l'overlay de l'environnement visé. Le fichier
+`kustomization-example.yaml` montre les lignes à ajouter au `kustomization.yaml` de cet overlay.
+
+La base actuelle n'est pas touchée avant la section 8, et Keycloak continue de l'utiliser : le
+fichier `patch-keycloak-db.yaml` n'est ajouté qu'à la section 8.2. Les sauvegardes sont activées
+**dès la création** : les ajouter plus tard redémarre le primaire sans bascule (3 min 26 de coupure
+mesurées pendant le POC).
+
+Les noms des ressources dans les fichiers sont ceux de `env.example.sh` : `rhbk-db` (`DB`) et
+`rhbk-db-backup` (`STORE`, `S3_SECRET`). Les garder dans `env.sh`, ou les changer des deux côtés.
+
+### 6.1 Compte de la base
+
+Le compte de la nouvelle base doit avoir **le même utilisateur et le même mot de passe** que ceux
+de Keycloak aujourd'hui : la bascule (section 8.2) ne change alors que l'adresse de la base.
+
+Le Secret de base de données de Keycloak (`KC_SECRET`) est créé par un ExternalSecret, depuis
+Vault. Le script en reprend le chemin et les clés, et écrit l'ExternalSecret du nouveau compte,
+`rhbk-db-app.yaml`. Aucune valeur secrète n'est affichée ni écrite dans le fichier.
+
+```bash
+tools/ha-db/db-account.sh vault
+```
+
+Il affiche le chemin et les clés trouvés dans Vault. Mettre `rhbk-db-app.yaml` dans l'overlay. S'il
+répond qu'aucun ExternalSecret ne crée le Secret de Keycloak, `db-account.sh prompt` crée le compte
+directement dans le cluster, hors de Git : l'utilisateur et le mot de passe sont demandés, sans
+s'afficher.
+
+La vérification se fait après la synchronisation (section 6.6).
+
+### 6.2 Bucket S3 (à adapter en fonction des contraintes {client})
+
+Un bucket dédié à cette base, **hors du cluster**. Ses clés sont rangées dans Vault, par l'équipe
+qui l'administre. Dans `s3-credentials-externalsecret.yaml`, renseigner :
+
+| Valeur | Quoi |
+|---|---|
+| `CHANGEME_SECRET_STORE` | le ClusterSecretStore déjà utilisé par Keycloak (`oc get clustersecretstore`) |
+| `CHANGEME_VAULT_PATH_S3` | le chemin des clés dans Vault |
+| `CHANGEME_VAULT_KEY_ACCESS_KEY`, `CHANGEME_VAULT_KEY_SECRET_KEY` | les noms des deux clés à ce chemin |
+
+L'ExternalSecret crée le Secret `rhbk-db-backup`, avec les clés `AWS_ACCESS_KEY_ID` et
+`AWS_SECRET_ACCESS_KEY`.
+
+### 6.3 Réglages de sauvegarde
+
+Dans `database-backup.yaml` (ressource ObjectStore), renseigner `CHANGEME_S3_BUCKET` et
+`CHANGEME_S3_URL`. `retentionPolicy` est la durée de conservation des sauvegardes, à faire valider
+(7 jours dans le fichier).
+
+**Si le S3 a un certificat d'une autorité privée** : ajouter à l'overlay un Secret `s3-ca` contenant
+ce certificat d'autorité sous la clé `ca.crt` (il n'est pas secret et peut être dans Git), et
+décommenter le bloc `endpointCA` du fichier.
+
+### 6.4 La base
+
+Dans `base/database/cluster.yaml`, renseigner :
+
+| Valeur | Quoi |
+|---|---|
+| `CHANGEME_DBNAME` | le nom de la base actuelle (`DBNAME`) |
+| `CHANGEME_DBUSER` | l'utilisateur actuel de Keycloak (`DBUSER`) |
+| `CHANGEME_BLOCK_STORAGECLASS` | la StorageClass **bloc** (`SC`), deux fois |
+
+Les autres réglages du fichier, commentés :
+
+| Réglage | Effet |
+|---|---|
+| `instances: 3` | 1 primaire et 2 secondaires |
+| `podAntiAffinityType: required` | jamais deux instances sur le même nœud. Sur plusieurs zones, remplacer `topologyKey` par `topology.kubernetes.io/zone` (il faut alors 3 zones) |
+| `synchronous` | une écriture n'est confirmée qu'une fois présente sur le primaire **et** sur au moins un secondaire |
+| `smartShutdownTimeout: 10` | Keycloak garde ses connexions ouvertes : inutile d'attendre les 180 s par défaut à l'arrêt d'une instance |
+| `localeProvider: builtin` | langue intégrée à PostgreSQL, indépendante du système de l'image, gère les accents |
+| `imageName` | PostgreSQL 18.7, par empreinte (identique à `PGIMAGE`) |
+| `storage`, `walStorage`, `resources` | 5 Go de données, 2 Go de journaux, 1 Go de mémoire : **à ajuster au volume réel de la base** |
+| `Prune=false,Delete=false` | ArgoCD ne supprime jamais la base, même si le fichier ou l'Application est retiré |
+
+### 6.5 Sauvegarde quotidienne
+
+`base/database/scheduledbackup.yaml` : une sauvegarde complète chaque nuit à 02:00 UTC, plus une
+dès la création. Rien à renseigner.
+
+### 6.6 Pousser et synchroniser
+
+Contrôler le rendu de l'overlay avant de pousser (adapter le chemin). Attendu : aucune erreur.
+
+```bash
+oc kustomize overlays/CHANGEME_ENV | oc apply --server-side --force-conflicts --dry-run=server --field-manager=argocd-controller -f - >/dev/null && echo OK
+```
+
+Pousser. Avant de synchroniser l'Application de Keycloak, ses différences dans ArgoCD doivent
+montrer **cinq nouvelles ressources seulement** : les ExternalSecrets `rhbk-db-app` et
+`rhbk-db-backup`, l'ObjectStore `rhbk-db-backup`, le Cluster `rhbk-db` et le ScheduledBackup
+`rhbk-db-daily`. La ressource Keycloak ne doit pas changer à cette étape.
+
+Synchroniser. ArgoCD crée les ressources dans l'ordre : les
+deux ExternalSecrets et l'ObjectStore, puis la base, puis la sauvegarde quotidienne.
+
+```bash
+oc wait --for=condition=Ready "cluster.postgresql.cnpg.io/$DB" -n "$NS" --timeout=600s
+```
+
+Deux à trois minutes. Puis vérifier le compte : les trois lignes doivent répondre `identical`.
+
+```bash
+tools/ha-db/db-account.sh check
+```
+
+`DIFFERENT` sur l'utilisateur : corriger `DBUSER` dans `env.sh`, ou `cluster.yaml`. `DIFFERENT` sur
+le mot de passe : corriger le compte avant de continuer, sinon Keycloak ne pourra plus se connecter
+après la bascule.
+
+---
+
+## 7. Vérifier la base
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS"; oc get pods -n "$NS" -l "cnpg.io/cluster=$DB" -o wide
+```
+
+Attendu : `Cluster in healthy state`, 3 pods `2/2` sur 3 nœuds différents.
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc exec -n "$NS" "$P" -c postgres -- psql -U postgres -Atc "select application_name, state, sync_state from pg_stat_replication"
+```
+
+Attendu : 2 lignes `streaming|quorum`.
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}{"\n"}'
+```
+
+Attendu : `True` (les journaux arrivent bien dans le bucket).
+
+```bash
+oc get backup.postgresql.cnpg.io -n "$NS"
+```
+
+Attendu : une sauvegarde `completed`. **Ne pas migrer tant que ces 4 points ne sont pas bons.**
+
+---
+
+## 8. Migrer les données et basculer Keycloak
+
+**Coupure : environ une minute** pour une petite base (55 s mesurées pour 12 Mo). Le temps de copie
+augmente avec la taille. À faire dans une fenêtre de maintenance.
+
+**Avant la fenêtre**, préparer le changement de la section 8.2 dans une branche (ou une demande de
+fusion) du dépôt de Keycloak, **sans le fusionner** : après la copie, Keycloak ne peut plus
+authentifier personne tant que la bascule n'est pas faite.
+
+### 8.1 Copier les données
+
+```bash
+tools/ha-db/migrate.sh
+```
+
+Le script :
+
+1. refuse de continuer si la nouvelle base n'est pas vide ;
+   si la base actuelle est sur une VM, il la joint depuis un pod temporaire `rhbk-db-migrate` du
+   namespace de Keycloak, avec le compte de Keycloak : **aucun compte administrateur ni aucun outil
+   n'est nécessaire sur la VM** ;
+2. passe l'ancienne base **en lecture seule**, pour qu'aucune écriture ne soit oubliée ;
+3. copie les données et garde une copie dans `~/rhbk-db-backup/` — **données sensibles**
+   (comptes, empreintes des mots de passe), à protéger ;
+4. compare le nombre de lignes de chaque table, les index et les contraintes.
+
+En cas d'échec, il rouvre l'ancienne base en écriture et ne bascule rien. En cas de succès,
+l'ancienne base **reste** en lecture seule : enchaîner tout de suite.
+
+Pendant la copie, Keycloak est en lecture seule : les pages s'affichent, mais **les connexions
+échouent**, car chaque connexion écrit une session dans la base.
+
+Base sur VM : si `pg_hba.conf` n'autorise que certains nœuds, le pod temporaire, placé sur un autre
+nœud, est refusé (`no pg_hba.conf entry`). Le script s'arrête alors avant toute modification.
+
+### 8.2 Basculer Keycloak
+
+Le changement, préparé à l'avance :
+
+1. Copier `gitops/depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` dans l'overlay.
+2. L'ajouter dans `patches` du `kustomization.yaml` de l'overlay (voir `kustomization-example.yaml`).
+   Si l'overlay modifie déjà `spec.db.host`, `spec.instances` ou `poolMaxSize` de la ressource
+   Keycloak, changer ces valeurs à cet endroit plutôt que de les ajouter.
+
+Dès que `migrate.sh` a réussi : fusionner, puis dans ArgoCD, **Refresh** puis **Sync** de
+l'Application de Keycloak, sans attendre la synchronisation automatique.
+
+Ce que change le correctif, dans la ressource Keycloak :
+
+```yaml
+spec:
+  instances: 2
+  db:
+    host: rhbk-db-rw
+    poolMaxSize: 20
+  additionalOptions:
+    - name: db-url-properties
+      value: "?connectTimeout=5&socketTimeout=15&tcpKeepAlive=true"
+```
+
+| Réglage | Pourquoi |
+|---|---|
+| `host: rhbk-db-rw` | ce Service désigne toujours le primaire de la nouvelle base |
+| `instances: 2` | un pod Keycloak reste disponible si l'autre est perdu |
+| `poolMaxSize: 20` | avec 5, une bascule a bloqué Keycloak environ 7 min : toutes les connexions étaient prises par des requêtes qui s'attendaient entre elles. Pods × pool doit rester sous la limite de la base (100) |
+| `socketTimeout=15` | abandonne en 15 s une connexion morte. **L'augmenter (ex. 600) avant une montée de version de RHBK**, dont la migration peut lancer de longues requêtes |
+
+L'ajout dans `additionalOptions` suppose que cette liste existe déjà dans la ressource Keycloak.
+Si `spec.db` contient `url` au lieu de `host`, remplacer l'adresse dans `url`.
+
+Ne pas faire la bascule avec `oc patch` : ArgoCD annulerait la modification, ou Git et le cluster
+ne correspondraient plus.
+
+### 8.3 Vérifier
+
+```bash
+oc rollout status "statefulset/$KC" -n "$NS" --timeout=300s
+```
+
+```bash
+oc get statefulset "$KC" -n "$NS" -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^KC_DB_(URL_HOST|URL_PROPERTIES|POOL_MAX)'
+```
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "$KC_URL/realms/master"
+```
+
+Attendu : `KC_DB_URL_HOST=rhbk-db-rw` et `200`. Aucune connexion ne doit rester sur l'ancienne
+base (pod ou VM) :
+
+```bash
+tools/ha-db/old-db.sh status
+```
+
+Attendu : `read-only for Keycloak: YES` et `open Keycloak sessions: 0`. Pour finir, **se connecter à la console d'administration** avec un compte existant.
+
+---
+
+## 9. Revenir en arrière
+
+L'ancienne base est intacte. **Tout ce qui a été modifié depuis la bascule est perdu.**
+
+1. Rouvrir l'ancienne base en écriture :
+
+```bash
+tools/ha-db/old-db.sh unfreeze
+```
+
+2. Annuler la bascule dans Git : `git revert` du changement de la section 8.2, pousser, puis
+   **Refresh** et **Sync** de l'Application de Keycloak. Keycloak reprend l'ancienne adresse de la
+   base (le nom de la VM).
+3. Vérifier comme en section 8.3 : `KC_DB_URL_HOST` doit être le nom de la VM.
+
+La nouvelle base reste en place, sans être utilisée. Avant une nouvelle tentative, elle doit être
+recréée vide (`migrate.sh` refuse une base qui ne l'est pas) : supprimer la ressource Cluster
+`rhbk-db` à la main (la retirer de Git ne la supprime pas, à cause de `Delete=false`), vider le
+dossier `rhbk-db/` du bucket (sinon la nouvelle base refuse d'y archiver), puis resynchroniser.
+
+Ne supprimer l'ancienne base qu'après plusieurs jours sans incident.
+
+---
+
+## 10. Tester
+
+À faire avant la mise en production, puis une à deux fois par an. Noter les durées. Les scripts
+agissent directement sur le cluster, hors de Git : la base de test de la section 10.1 est créée puis
+supprimée par le script, et ArgoCD n'y touche pas.
+
+### 10.1 Restauration à une date donnée (sans impact)
+
+```bash
+tools/ha-db/test-restore.sh
+```
+
+Le script écrit 100 lignes témoins, les efface pour simuler une erreur, puis restaure une **copie**
+de la base à l'instant d'avant. Attendu : `TEST OK`. La copie est supprimée à la fin.
+
+### 10.2 Perte du primaire (coupure d'environ 30 s)
+
+```bash
+tools/ha-db/test-failover.sh pod
+```
+
+Le script supprime brutalement le pod du primaire, pendant que deux sondes tournent : une écrit
+dans la base deux fois par seconde, l'autre tente un login avec un utilisateur inexistant (ces
+échecs apparaissent dans les événements de Keycloak). Attendu : `LOST: 0` et une courte coupure
+dans chaque sonde.
+
+### 10.3 Perte d'un nœud (coupure d'environ 2 min)
+
+**Toutes les applications de ce nœud s'arrêtent aussi.** Prévenir leurs responsables. Le script
+affiche les pods concernés et demande de taper le nom du nœud :
+
+```bash
+tools/ha-db/test-failover.sh node
+```
+
+Attendu : `LOST: 0`. Le nœud redémarre sans arrêt propre, comme après une panne de courant, puis
+revient seul. Vérifier ensuite que tout le cluster est sain (la commande ne doit rien afficher) :
+
+```bash
+oc get co --no-headers | awk '$3!="True"||$4!="False"||$5!="False"'
+```
+
+---
+
+## 11. Exploiter au quotidien
+
+### État
+
+```bash
+oc get cluster.postgresql.cnpg.io,scheduledbackup,backup.postgresql.cnpg.io -n "$NS"
+```
+
+```bash
+oc get objectstore "$STORE" -n "$NS" -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
+```
+
+La seconde donne la date la plus ancienne restaurable et la dernière sauvegarde réussie.
+
+### Sauvegarde immédiate (avant une montée de version de RHBK, par exemple)
+
+```bash
+oc create -f - <<E
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  generateName: $DB-manuel-
+  namespace: $NS
+spec:
+  cluster:
+    name: $DB
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+E
+```
+
+### Restaurer pour de vrai (base perdue ou données corrompues)
+
+On ne restaure pas *dans* la base existante : on crée une **nouvelle** base à partir des
+sauvegardes, puis on y branche Keycloak. Tout se fait dans le dépôt de Keycloak.
+
+1. Ajouter à l'overlay le fichier `cluster-restore.yaml` ci-dessous. Y remplacer `rhbk-dbv2` si
+   besoin (nom de la nouvelle base), la date visée **en UTC**, et les mêmes valeurs `CHANGEME` que
+   dans `cluster.yaml`. Sans la ligne `recoveryTarget`, la base revient au dernier état connu. Elle
+   archive sous un **autre** `serverName` que l'ancienne, pour ne pas écraser ses sauvegardes.
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: rhbk-dbv2
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Prune=false,Delete=false
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-202612070809-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
+  primaryUpdateMethod: switchover
+  smartShutdownTimeout: 10
+  bootstrap:
+    recovery:
+      source: origine
+      database: CHANGEME_DBNAME
+      owner: CHANGEME_DBUSER
+      secret:
+        name: rhbk-db-app
+      recoveryTarget:
+        targetTime: "2027-01-15 09:30:00+00"
+  externalClusters:
+    - name: origine
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: rhbk-db-backup
+          serverName: rhbk-db
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      failoverQuorum: true
+    parameters:
+      shared_buffers: 256MB
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      enabled: true
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: rhbk-db-backup
+        serverName: rhbk-dbv2
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  storage:
+    storageClass: CHANGEME_BLOCK_STORAGECLASS
+    size: 5Gi
+  walStorage:
+    storageClass: CHANGEME_BLOCK_STORAGECLASS
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+```
+
+2. Pousser, synchroniser, puis attendre la fin de la restauration :
+
+```bash
+oc wait --for=condition=Ready cluster.postgresql.cnpg.io/rhbk-dbv2 -n "$NS" --timeout=1800s
+```
+
+3. Contrôler les données. Puis, dans `patch-keycloak-db.yaml`, mettre `rhbk-dbv2-rw` comme adresse,
+   et dans `scheduledbackup.yaml`, `rhbk-dbv2` comme cluster ; pousser et synchroniser.
+4. Dans `env.sh`, mettre `DB=rhbk-dbv2`. Le compte reste le Secret `rhbk-db-app`, utilisé par les
+   deux bases.
+
+L'ancienne base reste en place (`Delete=false`) jusqu'à sa suppression volontaire, à la main.
+
+### Changer le mot de passe
+
+Le compte de la base et celui de Keycloak viennent de la même entrée de Vault : modifier le mot de
+passe dans Vault, puis forcer la mise à jour des deux Secrets sans attendre leur rafraîchissement
+(1 h) :
+
+```bash
+for e in "$DB-app" "$KC_SECRET"; do oc annotate externalsecret "$e" -n "$NS" force-sync="$(date +%s)" --overwrite; done
+```
+
+(La boucle suppose que l'ExternalSecret de Keycloak porte le nom de son Secret, `KC_SECRET` :
+sinon, mettre son nom, donné par `oc get externalsecret -n "$NS"`.)
+
+La base applique le nouveau mot de passe d'elle-même. Redémarrer ensuite Keycloak :
+
+```bash
+oc rollout restart "statefulset/$KC" -n "$NS"
+```
+
+### Mettre à jour
+
+| Quoi | Comment | Effet |
+|---|---|---|
+| PostgreSQL (18.x → 18.y) | changer `imageName` dans `cluster.yaml` | instances une par une, courte bascule |
+| Opérateur | approuver le nouvel InstallPlan (section 4) ; mettre à jour `startingCSV` dans Git | idem |
+| Plugin | nouveau `manifest.yaml` et nouvelles empreintes dans `kustomization.yaml` (section 5) | idem |
+| Cluster déconnecté | copier d'abord les nouvelles images, par empreinte (section 3.3) | — |
+| PostgreSQL version majeure | procédure dédiée de CloudNativePG, à tester avant | coupure |
+
+Toujours : une sauvegarde immédiate avant, et un environnement de test d'abord. **Après** chaque
+mise à jour de l'opérateur ou du plugin, vérifier que l'archivage fonctionne et refaire une
+sauvegarde immédiate (ci-dessus) : pendant le POC, le passage de l'opérateur en 1.31.0 a arrêté
+les sauvegardes sans autre signe.
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{range .status.conditions[?(@.type=="ContinuousArchiving")]}{.status} {.message}{"\n"}{end}'
+```
+
+Attendu : `True`.
+
+### À ne jamais faire
+
+- `oc delete cluster.postgresql.cnpg.io …` sur la base en service : **supprime aussi les volumes**.
+- Retirer l'annotation `Prune=false,Delete=false` du Cluster : ArgoCD pourrait alors supprimer la
+  base.
+- Modifier à la main (`oc patch`, `oc edit`) une ressource gérée par ArgoCD : passer par Git.
+- Réutiliser un `serverName` pour une autre base : mélange les sauvegardes.
+
+---
+
+## 12. Dépannage
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| Coupure de 3 min à l'arrêt d'une instance | l'arrêt « doux » attend 180 s que Keycloak ferme ses connexions | `smartShutdownTimeout: 10` |
+| Coupure de plusieurs minutes en ajoutant les sauvegardes | le primaire sans archivage est redémarré sur place, sans bascule | activer les sauvegardes dès la création |
+| Après une bascule, Keycloak reste `0/1`, `acquisition timeout` dans ses logs | pool de connexions saturé | `poolMaxSize: 20` ; en urgence, redémarrer ses pods |
+| `barman-cloud` refusé par OpenShift (SCC) | UID fixe dans le manifeste officiel | correctif de la section 5 |
+| `ImagePullBackOff` | image absente d'Artifactory, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 3.3 |
+| Le CSV de l'opérateur n'apparaît pas (cluster déconnecté) | catalogue ou paquet OLM (images 5 et 6) inaccessibles | `oc get catalogsource,pods -n openshift-marketplace` ; `oc describe installplan -n cnpg-system` |
+| `ContinuousArchiving` à `False` | S3 injoignable, clés ou certificat | logs : commande ci-dessous |
+| `SSL validation failed … No such file or directory` dans ces logs | le fichier de certificat indiqué n'existe plus dans le pod (ex. `service-ca.crt` après le passage en 1.31) | `endpointCA` dans un Secret, ou un point d'accès S3 au certificat public, puis redémarrer les instances |
+| Après un redémarrage, l'ancien primaire reste non prêt (`waiting for the switchover`, `ArchiveWAL` en erreur) | il doit d'abord archiver ses derniers journaux, avec l'ancienne configuration | corriger l'archivage, puis supprimer ce pod : il est recréé avec ses données |
+| Base bloquée : `unknown namespace for the cache` | namespace absent de `WATCH_NAMESPACE` du plugin | l'ajouter, avec son RoleBinding (section 5) |
+| Une instance reste `Pending` | plus de nœud libre (une instance par nœud) | remettre le nœud, ou en ajouter un |
+| Écritures bloquées, lectures possibles | aucun secondaire disponible | rétablir un secondaire |
+| `Peer authentication failed` avec `psql` | pas d'utilisateur précisé | ajouter `-U postgres` |
+| ArgoCD `OutOfSync` sur le Cluster | valeur par défaut ajoutée par l'opérateur | écrire `enabled: true` dans `plugins` |
+| ArgoCD refuse de synchroniser : `… is not permitted in project` | le projet ArgoCD n'autorise pas ce type de ressource ou ce namespace | compléter le projet (section 13) |
+| Synchronisation de l'overlay en erreur : `could not find the requested resource` | l'opérateur ou le plugin n'est pas encore installé | sections 4 et 5 d'abord, puis resynchroniser |
+| Subscription synchronisée, mais pas d'opérateur | l'installation attend son approbation | approuver l'InstallPlan (section 4) |
+| Une modification faite avec `oc patch` disparaît | ArgoCD rétablit ce qui est dans Git | faire la modification dans Git |
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc logs -n "$NS" "$P" -c plugin-barman-cloud --tail=50
+```
+
+```bash
+oc logs -n cnpg-system deploy/cnpg-controller-manager --tail=50
+```
+
+Connexions de Keycloak vues par la base (`idle in transaction` pendant plus d'une minute = blocage) :
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc exec -n "$NS" "$P" -c postgres -- psql -U postgres -Atc "select client_addr, state, count(*), max(now()-state_change) from pg_stat_activity where usename='$DBUSER' group by 1,2"
+```
+
+---
+
+## 13. Annexe : fichiers fournis et réglages d'ArgoCD
+
+### Fichiers de l'archive
+
+Les valeurs à remplacer commencent toutes par `CHANGEME` (`grep -rn CHANGEME gitops`). Le
+`README.md` de l'archive les décrit une par une.
+
+| Section | Fichiers (dossier `gitops/`) |
+|---|---|
+| 4. Opérateur | `depot-operateurs/operators/cnpg/`, `depot-operateurs/argocd/applications/cnpg-operator.yaml` |
+| 5. Plugin | `depot-operateurs/operators/cnpg-barman-plugin/`, `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` |
+| 6.1 Compte | généré par `tools/ha-db/db-account.sh vault` (`rhbk-db-app.yaml`) |
+| 6.2 Bucket | `depot-keycloak/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` |
+| 6.3 Réglages de sauvegarde | `depot-keycloak/overlays/CHANGEME_ENV/database-backup.yaml` |
+| 6.4, 6.5 Base et sauvegarde quotidienne | `depot-keycloak/base/database/` |
+| 6.6 Overlay | `depot-keycloak/overlays/CHANGEME_ENV/kustomization-example.yaml` |
+| 8.2 Bascule de Keycloak | `depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` |
+
+Les scripts de `tools/ha-db/` se lancent depuis un poste, hors de Git, depuis le dossier qui contient
+`tools/`.
+
+### Ordre de création
+
+Les annotations `argocd.argoproj.io/sync-wave` des fichiers fixent l'ordre, dans l'Application de
+Keycloak : les ExternalSecrets et l'ObjectStore (`-1`), puis la base (`0`), puis la sauvegarde
+quotidienne (`1`). L'opérateur et le plugin, dans deux autres Applications, doivent être installés
+avant : l'annotation `SkipDryRunOnMissingResource=true` évite seulement une erreur de validation
+tant que leurs types de ressources n'existent pas.
+
+### Projet ArgoCD
+
+Le projet (`CHANGEME_ARGOCD_PROJECT`) des Applications `cnpg-operator` et `cnpg-barman-plugin` doit
+autoriser :
+
+| Quoi | Valeurs |
+|---|---|
+| Namespaces de destination | `cnpg-system` et le namespace de la base (`NS`, pour le RoleBinding du plugin) |
+| Ressources à l'échelle du cluster | `Namespace`, `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding` |
+| Ressources des namespaces | celles d'OLM (`OperatorGroup`, `Subscription`), de cert-manager (`Issuer`, `Certificate`), ainsi que `Deployment`, `Service`, `ServiceAccount`, `Secret`, `Role`, `RoleBinding` |
+
+Le projet de l'Application de Keycloak doit autoriser, dans son namespace, les types
+`Cluster`, `ScheduledBackup` (groupe `postgresql.cnpg.io`), `ObjectStore` (groupe
+`barmancloud.cnpg.io`) et `ExternalSecret`.
+
+Le compte de service d'ArgoCD doit aussi avoir les droits correspondants dans le cluster. Avec
+l'instance d'ArgoCD de la plateforme (`openshift-gitops`), c'est en général déjà le cas pour les
+opérateurs. Pour les nouveaux types de la base, vérifier (adapter le nom du compte de service) :
+
+```bash
+oc auth can-i create clusters.postgresql.cnpg.io -n "$NS" --as=system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller
+```

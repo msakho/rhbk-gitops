@@ -1,0 +1,24 @@
+# CloudNativePG (community project, certified catalog), not EDB's "cloud-native-postgresql", which
+# needs a license. The CloudNativePG embedded in ODF (openshift-storage) uses another API group
+# (postgresql.cnpg.noobaa.io): no conflict.
+# An operator upgrade restarts the PostgreSQL instances one by one (with a switchover) and can
+# change their behaviour (1.31 broke the backups during the tests): Manual approval, then check the
+# backups after each upgrade (guide, section 11 "Mettre à jour").
+# To upgrade: oc get installplan -n cnpg-system, then
+#   oc patch installplan <name> -n cnpg-system --type merge -p '{"spec":{"approved":true}}'
+# startingCSV: version whose images are copied into Artifactory (tools/ha-db/images.txt).
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: cloudnative-pg
+  namespace: cnpg-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  channel: stable-v1
+  name: cloudnative-pg
+  # Catalog that contains cloudnative-pg (CATALOG in env.sh, guide section 3.3).
+  source: CHANGEME_CATALOG
+  sourceNamespace: openshift-marketplace
+  startingCSV: cloudnative-pg.v1.30.2
+  installPlanApproval: Manual

@@ -1,0 +1,19 @@
+# Barman Cloud plugin of CloudNativePG: backups to S3. Sync after cnpg-operator.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cnpg-barman-plugin
+  namespace: openshift-gitops          # namespace of ArgoCD
+spec:
+  project: CHANGEME_ARGOCD_PROJECT     # must allow the cluster-scoped resources (guide, section 13)
+  source:
+    repoURL: CHANGEME_OPERATORS_REPO_URL
+    targetRevision: main               # branch
+    path: operators/cnpg-barman-plugin                 # folder of these files in the repository
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cnpg-system
+  syncPolicy:
+    # Manual sync: review the differences, then Sync.
+    syncOptions:
+      - ServerSideApply=true           # CRDs too large for a client-side apply

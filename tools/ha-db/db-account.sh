@@ -40,6 +40,9 @@ apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: {db}-app
+  annotations:
+    # ArgoCD: created before the database (sync wave 0), which needs it.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   refreshInterval: {refresh}
   secretStoreRef:

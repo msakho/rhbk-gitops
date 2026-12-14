@@ -81,7 +81,7 @@ namespace de Keycloak et jointe seulement par le réseau.
 
 ### 2.6 L'image Keycloak ne change pas
 
-L'image Keycloak du client n'a **pas besoin d'être reconstruite**. Son Containerfile ne fixe qu'une
+L'image Keycloak n'a **pas besoin d'être reconstruite**. Son Containerfile ne fixe qu'une
 option de base de données au moment de la construction, `KC_DB=postgres`, et la nouvelle base est
 toujours PostgreSQL. Le serveur, le pool de connexions et les paramètres de connexion se règlent à
 l'exécution, dans la ressource Keycloak (section 8.2).
@@ -90,11 +90,12 @@ l'exécution, dans la ressource Keycloak (section 8.2).
 
 1. **Plateforme** : version d'OpenShift, architecture des nœuds, nombre de workers et de zones.
 2. **Stockage** : la StorageClass **bloc** à utiliser (jamais CephFS ni NFS).
-3. **Sauvegardes** : un bucket S3 dédié, hors du cluster, et ses clés ; la durée de conservation.
+3. **Sauvegardes** : un bucket S3 dédié, hors du cluster, et ses clés dans Vault ; la durée de conservation.
 4. **Images** : copie des images dans Artifactory (section 3.3).
 5. **Sécurité** : validation des droits de l'opérateur et du plugin de sauvegarde (section 5).
-6. **Base actuelle** : nom de la VM, port, nom de la base ; compte de Keycloak dans Vault, retrouvé
+6. **GitOps** : emplacement des fichiers dans les dépôts, projet ArgoCD et ses droits (section 13).
+7. **Base actuelle** : nom de la VM, port, nom de la base ; compte de Keycloak dans Vault, retrouvé
    par le script de la section 6.1 ; règles du
    `pg_hba.conf` et du pare-feu de la VM.
-7. **Planning** : une répétition complète en préproduction, puis une fenêtre de maintenance pour la
+8. **Planning** : une répétition complète en préproduction, puis une fenêtre de maintenance pour la
    migration.

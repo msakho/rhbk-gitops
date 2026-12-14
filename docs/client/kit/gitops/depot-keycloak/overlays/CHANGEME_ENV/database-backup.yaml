@@ -1,0 +1,38 @@
+# Where and how the backups and the WAL are stored (Barman Cloud plugin): S3 OUTSIDE the cluster.
+# Credentials: Secret rhbk-db-backup (keys AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), see
+# s3-credentials-externalsecret.yaml.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: rhbk-db-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  # Backups older than this, and the WAL they need, are deleted (to be validated).
+  retentionPolicy: 7d
+  configuration:
+    destinationPath: s3://CHANGEME_S3_BUCKET/
+    endpointURL: CHANGEME_S3_URL
+    # Certificate of the S3 signed by a private authority: Secret with its CA (key ca.crt).
+    # endpointCA:
+    #   name: s3-ca
+    #   key: ca.crt
+    s3Credentials:
+      accessKeyId:
+        name: rhbk-db-backup
+        key: AWS_ACCESS_KEY_ID
+      secretAccessKey:
+        name: rhbk-db-backup
+        key: AWS_SECRET_ACCESS_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      # S3-compatible storage that is not AWS: no AWS-specific checksums.
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required

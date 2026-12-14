@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Builds the client document (Word) from the Red Hat template, the synthesis and the guide.
 
-    python3 docs/client/build-docx.py TEMPLATE.docx OUTPUT.docx [--client NAME] [--author NAME]
+    python3 docs/client/build-docx.py TEMPLATE.docx OUTPUT.docx [--client NAME] [--author "LINE|LINE"]
+        [--v1-date DD/MM/YYYY] [--history "V1.1|DATE|COMMENT"]...
 
 Section 1 of the template (Document Information) is kept. Section 2 is docs/client/synthese.md.
-Sections 3 to 13 are docs/base-ha.md (its sections 2 to 12, renumbered; its section 1 is in the
-synthesis). Only the Markdown used by these two files is supported: headings, paragraphs, lists,
-tables, code blocks, quotes, **bold**, `code` and [links](url).
+Sections 3 to 13 are docs/client/procedure.md: the procedure of docs/base-ha.md (the guide of the
+POC, with manual commands), written for GitOps. "{client}" is replaced by --client.
+Only the Markdown used by these two files is supported: headings, paragraphs, lists, tables, code
+blocks, quotes, **bold**, `code` and [links](url).
 The template is not modified. Word updates the table of contents when the document is opened.
 """
 import argparse, datetime, html, re, sys, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GUIDE = HERE.parent / "base-ha.md"
+PROC = HERE / "procedure.md"
 SYNTH = HERE / "synthese.md"
 TEXT_W = 9360  # usable width of the template page, in twentieths of a point
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -22,42 +24,17 @@ ap = argparse.ArgumentParser()
 ap.add_argument("template"); ap.add_argument("output")
 ap.add_argument("--client", default="XXX")
 ap.add_argument("--author", default="Red Hat Consulting", help="lines separated by |")
-ap.add_argument("--version", default="V1.0", help="version of this document")
-ap.add_argument("--changes", default="", help="comment of this version in the versions table (after V1.0)")
-ap.add_argument("--v1-date", default=None, help="date of V1.0 when --version is not V1.0")
+ap.add_argument("--history", action="append", default=[],
+                help="row of the versions table after V1.0: 'VERSION|DATE|COMMENT' (repeat, oldest first)")
+ap.add_argument("--v1-date", default=None, help="date of V1.0, when there are later versions")
 ap.add_argument("--title", default="Base de données PostgreSQL en haute disponibilité pour Red Hat build of Keycloak")
 ap.add_argument("--date", default=datetime.date.today().strftime("%d/%m/%Y"))
 args = ap.parse_args()
 
 # ---------------------------------------------------------------- Markdown sources
-def guide_for_client(md):
-    """Guide sections 2..12 renumbered 3..13, adapted to a client reader."""
-    md = md[md.index("\n## 2. "):]
-    def bump(m):
-        return m.group(1) + str(int(m.group(2)) + 1) + (m.group(3) or "")
-    # headings "## 7. x" and "### 7.2 x"
-    md = re.sub(r"^(#{2,3} )(\d+)((?:\.\d+)?[. ])", bump, md, flags=re.M)
-    # references inside this guide ("section 7.2", "sections 9 à 11"), not those to other files
-    def bump_ref(m):
-        if re.search(r"\.md`?,\s*$", md[max(0, m.start() - 40):m.start()]):
-            return m.group(0)
-        txt = re.sub(r"(?<![\d.])(\d+)(?=(\.\d+)?)", lambda n: str(int(n.group(1)) + 1), m.group(2))
-        return m.group(1) + txt
-    md = re.sub(r"(sections? )(\d+(?:\.\d+)?(?: à \d+)?)", bump_ref, md)
-    # annex table: "| 3. Opérateur |" -> "| 4. Opérateur |", "| 5.1 Compte" -> "| 6.1 Compte"
-    k = md.index("\n## 13. ")
-    annex = re.sub(r"^\| (\d+)((?:\.\d+)?)([ ,.])", lambda m: f"| {int(m.group(1)) + 1}{m.group(2)}{m.group(3)}", md[k:], flags=re.M)
-    annex = re.sub(r"^\| (\d+\.\d+), (\d+)\.(\d+) ", lambda m: f"| {m.group(1)}, {int(m.group(2)) + 1}.{m.group(3)} ", annex, flags=re.M)
-    md = md[:k] + annex
-    md = md.replace("## 13. Annexe : le POC sur le sandbox", "## 13. Annexe : mise en œuvre GitOps (référence du POC)")
-    md = md.replace("Sur le sandbox, tout passe par Git et ArgoCD. `rhbk-dev` utilise la base HA ; `rhbk-prod` utilise\nencore son ancienne base.",
-                    "Pendant le POC, tout est passé par Git et ArgoCD, avec la même organisation des dépôts que\nchez le client : `rhbk-platform` pour les opérateurs, `rhbk-gitops` pour Keycloak et sa base.")
-    md = re.sub(r"\nVariables du sandbox pour `env.sh`.*\Z", "\n", md, flags=re.S)
-    if args.client != "XXX":
-        md = md.replace("le client a peut-être déjà un miroir pour ces deux registres",
-                        f"il existe peut-être déjà un miroir chez {args.client} pour ces deux registres")
-        md = md.replace("### 6.2 Bucket S3\n", f"### 6.2 Bucket S3 (à adapter en fonction des contraintes {args.client})\n")
-    return md
+def procedure_for_client(md):
+    """The procedure (sections 3 to 13), with the name of the client."""
+    return md.replace("{client}", args.client)
 
 # ---------------------------------------------------------------- inline formatting
 rels = []  # external hyperlinks: (rId, url)
@@ -234,7 +211,7 @@ def convert(md):
         out.append(para(inline(" ".join(buf))))
     return "".join(out)
 
-body = convert(SYNTH.read_text()) + convert(guide_for_client(GUIDE.read_text()))
+body = convert(SYNTH.read_text()) + convert(procedure_for_client(PROC.read_text()))
 
 # ---------------------------------------------------------------- template surgery
 src = zipfile.ZipFile(args.template)
@@ -305,14 +282,17 @@ doc = doc[:t_end] + new_rows + doc[t_end:]
 
 # versions table: the initial version is this one
 doc = doc.replace(">11/10/2026<", f">{esc(args.v1_date or args.date)}<", 1)
-if args.version != "V1.0":
+if args.history:
     i = doc.index(">Comments<"); t_end = doc.index("</w:tbl>", i)
-    rows = list(re.finditer(r"<w:tr[ >].*?</w:tr>", doc[i:t_end], flags=re.S))
-    row = rows[1].group(0)  # first empty row after V1.0
-    for val in (args.version, args.date, args.changes):
-        row = re.sub(r"(<w:tc>(?:(?!<w:t[ >]).)*?<w:r[ >](?:(?!</w:r>|<w:t[ >]).)*?)(</w:r>)",
-                     lambda r: r.group(1) + f'<w:t xml:space="preserve">{esc(val)}</w:t>' + r.group(2), row, count=1, flags=re.S)
-    a = i + rows[1].start(); doc = doc[:a] + row + doc[i + rows[1].end():]
+    rows = list(re.finditer(r"<w:tr[ >].*?</w:tr>", doc[i:t_end], flags=re.S))  # rows[0]: V1.0
+    if len(args.history) > len(rows) - 1:
+        sys.exit(f"the versions table of the template has {len(rows) - 1} empty rows")
+    for k in range(len(args.history), 0, -1):  # from the last row, so that offsets stay valid
+        row = rows[k].group(0)
+        for val in (args.history[k - 1].split("|", 2) + ["", ""])[:3]:
+            row = re.sub(r"(<w:tc>(?:(?!<w:t[ >]).)*?<w:r[ >](?:(?!</w:r>|<w:t[ >]).)*?)(</w:r>)",
+                         lambda r: r.group(1) + f'<w:t xml:space="preserve">{esc(val.strip())}</w:t>' + r.group(2), row, count=1, flags=re.S)
+        doc = doc[:i + rows[k].start()] + row + doc[i + rows[k].end():]
 
 # body: everything from the template's "2. Synthèse" heading to the section properties
 start = doc.rfind("<w:p ", 0, doc.index(">2. Synthèse<"))
