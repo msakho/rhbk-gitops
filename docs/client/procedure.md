@@ -98,107 +98,7 @@ empreinte. Les images 1 à 5 sont listées dans `tools/ha-db/images.txt`.
 
 Non compris dans cette liste : RHBK et cert-manager, supposés déjà installés, et l'image Keycloak.
 
-#### Choisir : oc-mirror ou copie manuelle
-
-```bash
-oc get catalogsource -n openshift-marketplace
-```
-
-- **Un nom commence par `cs-`** (ex. `cs-redhat-operator-index-v4-20`) : {client} copie ses
-  opérateurs avec `oc-mirror`. Suivre **« Avec oc-mirror »**, puis passer directement à
-  **« Vérifier l'accès »** : les sous-sections « Sans oc-mirror » ne servent pas.
-- **Sinon** : sauter « Avec oc-mirror » et suivre les sous-sections « Sans oc-mirror ».
-
-#### Avec oc-mirror
-
-`oc-mirror` copie dans Quay ce que décrit un fichier **ImageSetConfiguration**, celui passé avec
-`-c` (ou `--config`) à chaque copie. Il n'est pas sur le cluster : il est sur le poste qui lance
-`oc-mirror`, ou dans un dépôt Git de l'équipe plateforme. La demander à cette équipe, ou chercher
-sur ce poste :
-
-```bash
-grep -rl "kind: ImageSetConfiguration" ~ 2>/dev/null
-```
-
-**1. Compléter le fichier.** Ne rien supprimer, et ne **pas** coller un second `mirror:` : ajouter
-uniquement les lignes marquées `AJOUT`, aux endroits indiqués. La version (`v4.20` ici) est celle de
-la ligne `redhat-operator-index` déjà présente. Si `additionalImages:` existe déjà, n'ajouter que
-les trois lignes `- name:` à sa liste.
-
-```yaml
-kind: ImageSetConfiguration
-apiVersion: mirror.openshift.io/v2alpha1
-mirror:
-  operators:
-    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.20     # déjà présent
-      packages:                                                          # déjà présent
-        - name: ...                                                      # déjà présent, ne pas toucher
-    - catalog: registry.redhat.io/redhat/certified-operator-index:v4.20  # AJOUT
-      packages:                                                          # AJOUT
-        - name: cloudnative-pg                                           # AJOUT
-          channels:                                                      # AJOUT
-            - name: stable-v1                                            # AJOUT
-              minVersion: 1.30.2                                         # AJOUT
-              maxVersion: 1.30.2                                         # AJOUT
-  additionalImages:                                                      # AJOUT (si absent)
-    - name: ghcr.io/cloudnative-pg/postgresql@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f                    # AJOUT
-    - name: ghcr.io/cloudnative-pg/plugin-barman-cloud@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882          # AJOUT
-    - name: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0  # AJOUT
-```
-
-L'indentation compte : `- catalog:` au même niveau que l'entrée existante, `additionalImages:` au
-même niveau que `operators:`. Le catalogue filtré ne contient que la version 1.30.2 : aucune mise à
-jour non voulue n'est possible. `oc-mirror` copie aussi l'opérateur (images 1 et 5) ; les trois
-`additionalImages` sont les images 2, 3 et 4.
-
-**2. Copier.** Lancer `oc-mirror` comme d'habitude chez {client}, avec ce fichier. Ne sont copiés
-que les ajouts. En deux temps (vers un disque, puis du disque vers Quay) : faire les deux étapes.
-
-**3. Appliquer les ressources générées**, dans `working-dir/cluster-resources/` : la nouvelle
-CatalogSource (`cs-certified-operator-index-v4-20.yaml`) et l'ImageDigestMirrorSet
-(`idms-oc-mirror.yaml`). Comme pour les copies précédentes : avec `oc apply`, ou dans le dépôt
-GitOps de la plateforme s'il les contient. **Ne pas créer** l'ImageDigestMirrorSet `cloudnative-pg`
-de la sous-section « Sans oc-mirror » : celui d'`oc-mirror` le remplace.
-
-> **À faire valider par l'administrateur du cluster** : l'ImageDigestMirrorSet est un réglage de
-> tous les nœuds. Attendre ensuite que les nœuds l'aient pris en compte (`UPDATED` à `True`) :
-> `oc get machineconfigpool`.
-
-**4. Vérifier.** Le catalogue (attendu : `READY`, après une ou deux minutes) :
-
-```bash
-oc get catalogsource cs-certified-operator-index-v4-20 -n openshift-marketplace -o jsonpath='{.status.connectionState.lastObservedState}{"\n"}'
-```
-
-CloudNativePG est visible (attendu : `cs-certified-operator-index-v4-20`, à mettre dans `CATALOG`
-de `env.sh`, et à la place de `CHANGEME_CATALOG` en section 4) :
-
-```bash
-oc get packagemanifest cloudnative-pg -n openshift-marketplace -o jsonpath='{.status.catalogSource}{"\n"}'
-```
-
-Les miroirs couvrent les deux registres (attendu : deux lignes, `ghcr.io/...` et
-`registry.connect.redhat.com/...`) :
-
-```bash
-oc get imagedigestmirrorset -o yaml | grep -E 'source: (ghcr.io|registry.connect)'
-```
-
-Les images sont dans Quay avec leur empreinte. `REG` (`env.sh`) est la destination d'`oc-mirror`,
-sans `docker://` (ex. `quay.example.com/mirror`). Avec un compte qui lit Quay, puis (attendu :
-`OK` pour les 5 images) :
-
-```bash
-podman login "${REG%%/*}"
-```
-
-```bash
-tools/ha-db/mirror-images.sh check "$REG"
-```
-
-Puis passer à « Vérifier l'accès ».
-
-#### Sans oc-mirror : ce que Quay doit permettre
+#### Ce que Quay doit permettre
 
 À transmettre à l'équipe qui l'administre. Dans `env.sh`, `REG` est l'hôte de Quay seul, sans
 chemin (ex. `quay.example.com`) : les images arrivent dans les organisations ci-dessous.
@@ -212,11 +112,17 @@ chemin (ex. `quay.example.com`) : les images arrivent dans les organisations ci-
   `mirror-images.sh`. Une copie d'une seule architecture (`docker pull` puis `docker push`) change
   l'empreinte, et l'image devient introuvable pour OpenShift.
 
-Pour tout ranger sous une seule organisation (ex. `REG=quay.example.com/rhbk`), les chemins
-deviennent imbriqués (`rhbk/cloudnative-pg/postgresql`) : Quay doit alors accepter les noms de
+Pour tout ranger sous une seule organisation (ex. `REG=quay.example.com/redhat`), les chemins
+deviennent imbriqués (`redhat/cloudnative-pg/postgresql`) : Quay doit alors accepter les noms de
 dépôt imbriqués, à vérifier avec son administrateur.
 
-#### Sans oc-mirror : copier les images
+**`REG` ne se termine jamais par `/cloudnative-pg` ni par `/enterprisedb`** : les scripts et le
+miroir ajoutent eux-mêmes ces chemins. Avec `REG=…/redhat/cloudnative-pg`, les images seraient
+cherchées dans `…/redhat/cloudnative-pg/cloudnative-pg/postgresql`, qui n'existe pas. Le contrôle
+`mirror-images.sh check` (ci-dessous) répond `OK` pour les 5 images seulement avec la bonne valeur :
+c'est celle-là qu'il faut garder dans `env.sh` pour créer le miroir.
+
+#### Copier les images
 
 Compte Red Hat nécessaire pour `registry.redhat.io` et `registry.connect.redhat.com`. Les mots de
 passe sont demandés, sans s'afficher :
@@ -253,7 +159,7 @@ Dans les deux cas, contrôler (attendu : `OK` pour les 5 images) :
 tools/ha-db/mirror-images.sh check "$REG"
 ```
 
-#### Sans oc-mirror : le catalogue d'opérateurs
+#### Le catalogue d'opérateurs
 
 {client} en a peut-être déjà une copie. La commande suivante indique le catalogue qui contient
 CloudNativePG :
@@ -293,7 +199,7 @@ Les copies finies, supprimer le fichier d'identifiants :
 rm "$REGISTRY_AUTH"
 ```
 
-#### Sans oc-mirror : rediriger OpenShift vers Quay
+#### Rediriger OpenShift vers Quay
 
 D'abord, regarder ce qui existe : il existe peut-être déjà un miroir chez {client} pour ces deux registres.
 
@@ -325,11 +231,23 @@ E
 > supprimer** peut le faire. Ce guide n'utilise pas d'`ImageTagMirrorSet`, dont la création
 > redémarre les nœuds : toutes les images sont donc désignées par empreinte.
 
-Attendre que les nœuds l'aient pris en compte (`UPDATED` à `True`) :
+Attendre que les nœuds l'aient pris en compte : `UPDATED` à `True`, `UPDATING` à `False`, sur
+chaque ligne. Les nœuds sont traités un par un : compter 5 à 10 minutes par nœud lors d'une
+modification. Ne pas faire le test ci-dessous avant la fin.
 
 ```bash
 oc get machineconfigpool
 ```
+
+Vérifier les chemins du miroir. Attendu : `$REG/cloudnative-pg` et `$REG/enterprisedb`, avec la
+valeur de `REG` validée par `mirror-images.sh check` :
+
+```bash
+oc get imagedigestmirrorset cloudnative-pg -o jsonpath='{range .spec.imageDigestMirrors[*]}{.source}{" -> "}{.mirrors}{"\n"}{end}'
+```
+
+Un chemin faux se corrige en relançant la commande `oc apply` ci-dessus avec la bonne valeur de
+`REG` (les nœuds sont alors de nouveau mis à jour).
 
 #### Vérifier l'accès
 
