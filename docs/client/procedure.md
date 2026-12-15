@@ -350,10 +350,21 @@ oc get image.config.openshift.io cluster -o jsonpath='{.spec.additionalTrustedCA
 Test réel, sur un nœud (il télécharge l'image PostgreSQL, comme le fera la base) :
 
 ```bash
-oc run test-image -n "$NS" --image="$PGIMAGE" --restart=Never --command -- postgres --version; oc wait --for=jsonpath='{.status.phase}'=Succeeded pod/test-image -n "$NS" --timeout=180s && oc logs test-image -n "$NS"; oc delete pod test-image -n "$NS"
+oc run test-image -n "$NS" --image="$PGIMAGE" --restart=Never --command -- postgres --version; oc wait --for=jsonpath='{.status.phase}'=Succeeded pod/test-image -n "$NS" --timeout=180s && oc logs test-image -n "$NS"
 ```
 
-Attendu : `postgres (PostgreSQL) 18.7`.
+Attendu : `postgres (PostgreSQL) 18.7`. En cas d'échec (délai dépassé), la raison est dans les événements du pod (accès refusé, image
+introuvable, certificat) :
+
+```bash
+oc get pod test-image -n "$NS"; oc describe pod test-image -n "$NS" | sed -n '/^Events:/,$p'
+```
+
+Dans tous les cas, supprimer le pod ensuite :
+
+```bash
+oc delete pod test-image -n "$NS"
+```
 
 Le CatalogSource et l'ImageDigestMirrorSet sont des réglages du cluster : s'ils sont gérés en
 GitOps par l'équipe de la plateforme, les ajouter à son dépôt plutôt que de les créer avec `oc apply`.
