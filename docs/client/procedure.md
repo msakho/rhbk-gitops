@@ -956,7 +956,7 @@ Attendu : `True`.
 | Après une bascule, Keycloak reste `0/1`, `acquisition timeout` dans ses logs | pool de connexions saturé | `poolMaxSize: 20` ; en urgence, redémarrer ses pods |
 | Keycloak ne joint pas la base (`Connection refused`, délai dépassé, `UnknownHost`) | adresse incomplète, ou NetworkPolicy du namespace de la base | adresse `rhbk-db-rw.<namespace de la base>.svc` ; `networkpolicy-allow-keycloak.yaml` (section 8.3) |
 | `password authentication failed` dans les logs de Keycloak | Secret `keycloak-db` différent de `rhbk-db-app` | même entrée Vault des deux côtés ; forcer la mise à jour (section 11, « Changer le mot de passe ») |
-| `migrate.sh` ou `old-db.sh` : `secret "old-db-account" not found` | compte de migration absent ou supprimé | le recréer (section 8.1) |
+| `migrate.sh` ou `old-db.sh` : `Secret old-db-account not found` | compte de migration absent ou déjà supprimé | le recréer (section 8.1) |
 | `barman-cloud` refusé par OpenShift (SCC) | UID fixe dans le manifeste officiel | correctif de la section 5 |
 | `ImagePullBackOff` | image absente de Quay, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 3.3 |
 | Le CSV de l'opérateur n'apparaît pas (cluster déconnecté) | catalogue ou paquet OLM (images 5 et 6) inaccessibles | `oc get catalogsource,pods -n openshift-marketplace` ; `oc describe installplan -n cnpg-system` |

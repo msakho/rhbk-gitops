@@ -16,6 +16,7 @@ old_start() {
   if [ -n "${OLDHOST:-}" ]; then
     # Old database on a VM: commands run in a temporary pod, connected as the Keycloak user.
     : "${OLD_SECRET:?set OLD_SECRET (Secret of the migration account)}" "${PGIMAGE:?}"
+    oc get secret "$OLD_SECRET" -n "$NS" >/dev/null 2>&1 || { echo "Secret $OLD_SECRET not found in namespace $NS: create the migration account first (guide, section 8.1)" >&2; exit 1; }
     ODB=${OLDDBNAME:-$DBNAME}
     ROLE=CURRENT_USER; WHO=current_user
     old() { oc exec -i -n "$NS" "$POD" -- "$@"; }
