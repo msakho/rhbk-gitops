@@ -1,0 +1,21 @@
+# The database, in its own Application (not the one of Keycloak). Sync after the operator and the
+# plugin. Example: create it the same way as the other Applications.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rhbk-db
+  namespace: openshift-gitops          # namespace of ArgoCD
+spec:
+  project: CHANGEME_ARGOCD_PROJECT     # must allow the types of the database (guide, section 13)
+  source:
+    repoURL: CHANGEME_DATABASE_REPO_URL
+    targetRevision: main               # branch
+    path: overlays/CHANGEME_ENV        # folder of the overlay in the repository
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: CHANGEME_NAMESPACE
+  syncPolicy:
+    # Manual sync: review the differences, then Sync.
+    syncOptions:
+      # Types created by the operator and the plugin: no error before they exist.
+      - SkipDryRunOnMissingResource=true

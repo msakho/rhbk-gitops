@@ -1,15 +1,21 @@
 # Access to the current (old) Keycloak database, sourced by migrate.sh and old-db.sh.
-# Either a pod of the cluster ($OLD), reached with oc exec as postgres, or a server outside the
-# cluster, a VM for example ($OLDHOST), reached from a temporary pod of namespace $NS (same network
-# path as Keycloak) with the Keycloak account read from $KC_SECRET: no admin account and no tool
-# are needed on the VM.
+# Either a pod of the cluster ($OLD, in namespace $OLD_NS), reached with oc exec as postgres, or a
+# server outside the cluster, a VM for example ($OLDHOST), reached from a temporary pod of the
+# namespace of the new database ($NS) with the account Keycloak uses on the old database, read from
+# the Secret $OLD_SECRET (migration account): no admin account and no tool are needed on the VM.
+# This account must be the one Keycloak uses: freezing makes IT read-only and ends ITS sessions.
+# KC_SECRET, KC_SECRET_USER and KC_SECRET_PASS are still accepted for OLD_SECRET*.
 # Defines: old (runs a command against the old database), ODB (its database name),
 # ROLE and WHO (the Keycloak user, in ALTER ROLE and in a query), old_start, old_stop.
 POD=rhbk-db-migrate
+OLD_SECRET=${OLD_SECRET:-${KC_SECRET:-}}
+OLD_SECRET_USER=${OLD_SECRET_USER:-${KC_SECRET_USER:-username}}
+OLD_SECRET_PASS=${OLD_SECRET_PASS:-${KC_SECRET_PASS:-password}}
+OLD_NS=${OLD_NS:-${KC_NS:-$NS}}
 old_start() {
   if [ -n "${OLDHOST:-}" ]; then
     # Old database on a VM: commands run in a temporary pod, connected as the Keycloak user.
-    : "${KC_SECRET:?}" "${KC_SECRET_USER:?}" "${KC_SECRET_PASS:?}" "${PGIMAGE:?}"
+    : "${OLD_SECRET:?set OLD_SECRET (Secret of the migration account)}" "${PGIMAGE:?}"
     ODB=${OLDDBNAME:-$DBNAME}
     ROLE=CURRENT_USER; WHO=current_user
     old() { oc exec -i -n "$NS" "$POD" -- "$@"; }
@@ -38,9 +44,9 @@ spec:
     # The script's own sessions must stay writable to reset the read-only flag.
     - {name: PGOPTIONS, value: "-c default_transaction_read_only=off"}
     - name: PGUSER
-      valueFrom: {secretKeyRef: {name: $KC_SECRET, key: $KC_SECRET_USER}}
+      valueFrom: {secretKeyRef: {name: $OLD_SECRET, key: $OLD_SECRET_USER}}
     - name: PGPASSWORD
-      valueFrom: {secretKeyRef: {name: $KC_SECRET, key: $KC_SECRET_PASS}}
+      valueFrom: {secretKeyRef: {name: $OLD_SECRET, key: $OLD_SECRET_PASS}}
     resources:
       requests: {cpu: 100m, memory: 128Mi}
       limits: {memory: 512Mi}
@@ -54,9 +60,10 @@ EOF
     old psql -Atc "select 'old database reached: PostgreSQL '||current_setting('server_version')||', user '||current_user"
   else
     : "${OLD:?set OLD (pod) or OLDHOST (VM)}"
-    ODB=$DBNAME
-    ROLE="\"$DBUSER\""; WHO="'$DBUSER'"
-    old() { oc exec -i -n "$NS" "$OLD" -- "$@"; }
+    # Old database in a pod: its database and the Keycloak user (OLDUSER) default to the new ones.
+    ODB=${OLDDBNAME:-$DBNAME}; OU=${OLDUSER:-$DBUSER}
+    ROLE="\"$OU\""; WHO="'$OU'"
+    old() { oc exec -i -n "$OLD_NS" "$OLD" -- "$@"; }
   fi
 }
 old_stop() { [ -z "${OLDHOST:-}" ] || oc delete pod $POD -n "$NS" --ignore-not-found >/dev/null; }

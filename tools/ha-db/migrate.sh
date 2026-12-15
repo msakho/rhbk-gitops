@@ -6,6 +6,7 @@
 # 2. dumps it (the dump is kept in $BACKUP_DIR), restores it, compares the row counts.
 # On any failure, the old database is set back to read-write and nothing is switched.
 # On success, it STAYS read-only: switch Keycloak right after (guide docs/base-ha.md, step 7).
+# The new owner of every object is $DBUSER (account of the new database), whatever the old owner.
 # Usage: source env.sh, then: migrate.sh
 set -euo pipefail
 : "${NS:?source env.sh first}" "${DB:?}" "${DBNAME:?}" "${DBUSER:?}"
@@ -55,4 +56,4 @@ done
 echo "identical: indexes and constraints"
 new psql -q -U postgres -d "$DBNAME" -c analyze
 done=yes
-echo "$(date -u +%T) OK. The old database stays READ-ONLY: switch Keycloak now."
+echo "$(date -u +%T) OK. The old database stays READ-ONLY: connect Keycloak to the new database now."

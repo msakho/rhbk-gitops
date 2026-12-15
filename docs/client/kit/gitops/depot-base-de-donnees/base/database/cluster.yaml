@@ -1,12 +1,13 @@
 # PostgreSQL in high availability (CloudNativePG operator, installed from the repository of the operators).
 # 1 primary + 2 standbys, one per node. Services created by the operator:
 #   rhbk-db-rw (primary, the one Keycloak uses), rhbk-db-ro (standbys), rhbk-db-r (all).
+# From the namespace of Keycloak: rhbk-db-rw.<namespace of the database>.svc
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: rhbk-db
   annotations:
-    # Before Keycloak (wave 1), which needs the database.
+    # After its account and its backup settings (wave -1), before the daily backup (wave 1).
     argocd.argoproj.io/sync-wave: "0"
     # Data safety: ArgoCD never deletes the database, even if this file or the Application is
     # removed (deleting a Cluster deletes its volumes).
@@ -24,7 +25,7 @@ spec:
     initdb:
       database: CHANGEME_DBNAME
       owner: CHANGEME_DBUSER
-      # Same user and password as the database Secret of Keycloak: created by tools/ha-db/db-account.sh.
+      # Account of the database (its own Vault entry): rhbk-db-app.yaml of the overlay.
       secret:
         name: rhbk-db-app
       encoding: UTF8

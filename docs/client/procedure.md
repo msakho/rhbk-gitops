@@ -11,11 +11,11 @@
 | cert-manager (pour le plugin) | `oc get csv -A \| grep cert-manager` |
 | Un bucket S3 dédié, **hors du cluster**, et ses clés | — |
 | Accès à `ghcr.io` et au catalogue certifié, **ou** les images dans Quay | section 3.3 |
-| RHBK déjà en place, base actuelle dans un pod **ou sur une VM** | `oc get keycloak -A` |
-| Base sur VM : joignable depuis le namespace de Keycloak (c'est déjà le cas pour Keycloak) et, dans `pg_hba.conf`, ouverte au compte de Keycloak depuis **tous** les workers | section 8.1 |
-| GitOps : accès en écriture au dépôt des opérateurs et à celui de Keycloak | — |
+| RHBK en place ou à déployer, dans **son propre namespace** ; base actuelle dans un pod **ou sur une VM** | `oc get keycloak -A` |
+| Base sur VM : joignable depuis le namespace de la nouvelle base et, dans `pg_hba.conf` et le pare-feu, ouverte au compte de Keycloak depuis **tous** les workers | section 8.1 |
+| GitOps : accès en écriture au dépôt des opérateurs, à celui de la base et à celui de Keycloak | — |
 | ArgoCD : un projet qui autorise les ressources de la section 13 | `oc get appproject -n openshift-gitops` |
-| External Secrets Operator, déjà utilisé par Keycloak, et accès à Vault | `oc get clustersecretstore` |
+| External Secrets Operator et accès à Vault ; une **entrée Vault pour le compte de la nouvelle base** | `oc get clustersecretstore` |
 | `oc`, `python3` et `curl` sur le poste | — |
 
 ```bash
@@ -40,22 +40,21 @@ ce guide utilise la 18.
 cp tools/ha-db/env.example.sh tools/ha-db/env.sh
 ```
 
-Où est la base actuelle, et avec quel compte Keycloak s'y connecte (adapter le namespace) :
+`NS` est le namespace de la **nouvelle base**, `KC_NS` celui de **Keycloak** : ils sont différents
+(section 6). `DBUSER` est l'utilisateur du **compte de la base**, celui de son entrée Vault (6.1).
+
+Où est la base actuelle, et avec quel compte Keycloak s'y connecte. Commande à lancer là où
+Keycloak tourne aujourd'hui (adapter le namespace) :
 
 ```bash
 oc get keycloak -n rhbk -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.db}{"\n"}{end}'
 ```
 
-- `host` est un Service du cluster (ex. `postgres-db`) : renseigner `OLD` et laisser `OLDHOST`
-  vide. Base et propriétaire, à reporter dans `DBNAME` et `DBUSER` :
-
-  ```bash
-  oc exec -n rhbk deploy/postgres-db -- psql -Atc "select datname, datdba::regrole from pg_database where not datistemplate"
-  ```
-
-- `host` est une VM : renseigner `OLDHOST` (et `OLDPORT`, `OLDDBNAME` si besoin). `DBUSER` est
-  l'utilisateur du Secret de Keycloak (`KC_SECRET`), `DBNAME` le nom de la base (le même que sur la
-  VM, sauf raison contraire). Si `spec.db` contient `url` au lieu de `host`, adapter la section 8.2.
+- `host` est un Service du cluster (ex. `postgres-db`) : renseigner `OLD` et `OLD_NS`, et laisser
+  `OLDHOST` vide.
+- `host` est une VM : renseigner `OLDHOST` (et `OLDPORT`, `OLDDBNAME` si besoin). `DBNAME` est le nom
+  de la nouvelle base, le même que sur la VM sauf raison contraire. `OLD_SECRET` est le Secret du
+  compte de migration, créé à la section 8.1 : garder les valeurs du fichier.
 
 Puis, **dans chaque terminal** :
 
@@ -375,9 +374,10 @@ Le manifeste du plugin est déjà dans l'archive (section 5) : rien à télécha
 ## 4. Installer l'opérateur
 
 Tout passe par Git et ArgoCD. Les fichiers sont fournis dans l'archive, dossier `gitops/` (voir son
-`README.md`). Les valeurs à remplacer commencent par `CHANGEME`. Deux dépôts sont concernés : le
-**dépôt des opérateurs** et le **dépôt de Keycloak**, à adapter à l'organisation existante. Les
-droits nécessaires dans ArgoCD sont décrits en section 13.
+`README.md`). Les valeurs à remplacer commencent par `CHANGEME`. Trois emplacements sont concernés,
+à adapter à l'organisation existante : le **dépôt des opérateurs** (sections 4 et 5), celui de la
+**base** (section 6) et celui de **Keycloak** (section 8.3). Les droits nécessaires dans ArgoCD sont
+décrits en section 13.
 
 1. Copier `gitops/depot-operateurs/operators/cnpg/` dans le dépôt des opérateurs. Dans
    `subscription.yaml`, remplacer `CHANGEME_CATALOG` par la valeur de `CATALOG` (section 3.3).
@@ -463,38 +463,41 @@ oc delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found
 
 ## 6. Créer la base
 
-Les fichiers de cette section vont dans le **dépôt de Keycloak** : le dossier
-`gitops/depot-keycloak/base/database/` à côté des autres bases kustomize, et les fichiers de
-`gitops/depot-keycloak/overlays/CHANGEME_ENV/` dans l'overlay de l'environnement visé. Le fichier
-`kustomization-example.yaml` montre les lignes à ajouter au `kustomization.yaml` de cet overlay.
+La base est **séparée de Keycloak** : son propre namespace (`NS`), son propre dossier Git et sa
+propre Application ArgoCD. Keycloak, dans son namespace (`KC_NS`), n'y est relié qu'au moment de la
+section 8.3, par l'adresse de la base et par le compte. Une autre base se crée plus tard de la même
+façon, sans toucher à Keycloak.
 
-La base actuelle n'est pas touchée avant la section 8, et Keycloak continue de l'utiliser : le
-fichier `patch-keycloak-db.yaml` n'est ajouté qu'à la section 8.2. Les sauvegardes sont activées
-**dès la création** : les ajouter plus tard redémarre le primaire sans bascule (3 min 26 de coupure
-mesurées pendant le POC).
+Les fichiers de cette section sont dans `gitops/depot-base-de-donnees/` : le dossier
+`base/database/`, commun à tous les environnements, et le dossier `overlays/CHANGEME_ENV/`, un par
+environnement. Ils vont dans le dépôt Git choisi pour la base, un dépôt dédié ou un dossier à part
+d'un dépôt existant, **pas dans l'overlay de Keycloak** : le champ `namespace:` de cet overlay
+placerait la base dans le namespace de Keycloak.
+
+La base actuelle n'est pas touchée avant la section 8, et Keycloak continue de l'utiliser. Les
+sauvegardes sont activées **dès la création** : les ajouter plus tard redémarre le primaire sans
+bascule (3 min 26 de coupure mesurées pendant le POC).
 
 Les noms des ressources dans les fichiers sont ceux de `env.example.sh` : `rhbk-db` (`DB`) et
 `rhbk-db-backup` (`STORE`, `S3_SECRET`). Les garder dans `env.sh`, ou les changer des deux côtés.
 
 ### 6.1 Compte de la base
 
-Le compte de la nouvelle base doit avoir **le même utilisateur et le même mot de passe** que ceux
-de Keycloak aujourd'hui : la bascule (section 8.2) ne change alors que l'adresse de la base.
+La base a **son propre compte**, dans sa propre entrée Vault : elle ne dépend d'aucun ExternalSecret
+existant. Keycloak lira la même entrée, avec son propre ExternalSecret, à la section 8.3.
 
-Le Secret de base de données de Keycloak (`KC_SECRET`) est créé par un ExternalSecret, depuis
-Vault. Le script en reprend le chemin et les clés, et écrit l'ExternalSecret du nouveau compte,
-`rhbk-db-app.yaml`. Aucune valeur secrète n'est affichée ni écrite dans le fichier.
+1. L'équipe Vault crée l'entrée : un utilisateur (`DBUSER` dans `env.sh`) et un mot de passe fort.
+2. Dans `overlays/CHANGEME_ENV/rhbk-db-app.yaml`, renseigner :
 
-```bash
-tools/ha-db/db-account.sh vault
-```
+| Valeur | Quoi |
+|---|---|
+| `CHANGEME_SECRET_STORE` | le ClusterSecretStore qui accède à cette entrée (`oc get clustersecretstore`) |
+| `CHANGEME_VAULT_PATH_DB` | le chemin de l'entrée dans Vault |
+| `CHANGEME_VAULT_KEY_DB_USER`, `CHANGEME_VAULT_KEY_DB_PASSWORD` | les noms des deux clés à ce chemin |
 
-Il affiche le chemin et les clés trouvés dans Vault. Mettre `rhbk-db-app.yaml` dans l'overlay. S'il
-répond qu'aucun ExternalSecret ne crée le Secret de Keycloak, `db-account.sh prompt` crée le compte
-directement dans le cluster, hors de Git : l'utilisateur et le mot de passe sont demandés, sans
-s'afficher.
-
-La vérification se fait après la synchronisation (section 6.6).
+L'ExternalSecret crée le Secret `rhbk-db-app`, au format attendu par CloudNativePG. Aucune valeur
+secrète n'est dans Git. CloudNativePG crée l'utilisateur avec ce mot de passe, propriétaire de la
+base.
 
 ### 6.2 Bucket S3 (à adapter en fonction des contraintes {client})
 
@@ -503,7 +506,7 @@ qui l'administre. Dans `s3-credentials-externalsecret.yaml`, renseigner :
 
 | Valeur | Quoi |
 |---|---|
-| `CHANGEME_SECRET_STORE` | le ClusterSecretStore déjà utilisé par Keycloak (`oc get clustersecretstore`) |
+| `CHANGEME_SECRET_STORE` | le ClusterSecretStore (le même qu'en 6.1, en général) |
 | `CHANGEME_VAULT_PATH_S3` | le chemin des clés dans Vault |
 | `CHANGEME_VAULT_KEY_ACCESS_KEY`, `CHANGEME_VAULT_KEY_SECRET_KEY` | les noms des deux clés à ce chemin |
 
@@ -526,9 +529,12 @@ Dans `base/database/cluster.yaml`, renseigner :
 
 | Valeur | Quoi |
 |---|---|
-| `CHANGEME_DBNAME` | le nom de la base actuelle (`DBNAME`) |
-| `CHANGEME_DBUSER` | l'utilisateur actuel de Keycloak (`DBUSER`) |
+| `CHANGEME_DBNAME` | le nom de la base (`DBNAME`), le même que l'actuelle sauf raison contraire |
+| `CHANGEME_DBUSER` | l'utilisateur du compte de la base (`DBUSER`), **le même que dans Vault** (6.1) |
 | `CHANGEME_BLOCK_STORAGECLASS` | la StorageClass **bloc** (`SC`), deux fois |
+
+Si ces valeurs changent d'un environnement à l'autre, laisser le fichier dans `base/` et les changer
+par un patch dans chaque overlay.
 
 Les autres réglages du fichier, commentés :
 
@@ -548,35 +554,49 @@ Les autres réglages du fichier, commentés :
 `base/database/scheduledbackup.yaml` : une sauvegarde complète chaque nuit à 02:00 UTC, plus une
 dès la création. Rien à renseigner.
 
-### 6.6 Pousser et synchroniser
+### 6.6 L'overlay et l'Application de la base
 
-Contrôler le rendu de l'overlay avant de pousser (adapter le chemin). Attendu : aucune erreur.
+`overlays/CHANGEME_ENV/kustomization.yaml` est complet : remplacer `CHANGEME_NAMESPACE` par le
+namespace de la base (`NS`), le même que dans le plugin (section 5), et adapter le chemin
+`../../base/database` si besoin.
+
+L'Application ArgoCD de la base pointe sur ce dossier, avec le namespace de la base comme
+destination et l'option `SkipDryRunOnMissingResource=true`. `argocd/rhbk-db.yaml` en est un
+exemple ; la créer comme les autres Applications. Son projet ArgoCD doit autoriser les types de la
+section 13.
+
+### 6.7 Pousser et synchroniser
+
+Contrôler le rendu de l'overlay avant de pousser (adapter le chemin). Attendu : `OK`.
 
 ```bash
 oc kustomize overlays/CHANGEME_ENV | oc apply --server-side --force-conflicts --dry-run=server --field-manager=argocd-controller -f - >/dev/null && echo OK
 ```
 
-Pousser. Avant de synchroniser l'Application de Keycloak, ses différences dans ArgoCD doivent
-montrer **cinq nouvelles ressources seulement** : les ExternalSecrets `rhbk-db-app` et
-`rhbk-db-backup`, l'ObjectStore `rhbk-db-backup`, le Cluster `rhbk-db` et le ScheduledBackup
-`rhbk-db-daily`. La ressource Keycloak ne doit pas changer à cette étape.
+Pousser. Avant de synchroniser, les différences de l'Application dans ArgoCD doivent montrer **cinq
+nouvelles ressources** : les ExternalSecrets `rhbk-db-app` et `rhbk-db-backup`, l'ObjectStore
+`rhbk-db-backup`, le Cluster `rhbk-db` et le ScheduledBackup `rhbk-db-daily`.
 
-Synchroniser. ArgoCD crée les ressources dans l'ordre : les
-deux ExternalSecrets et l'ObjectStore, puis la base, puis la sauvegarde quotidienne.
+Synchroniser. ArgoCD crée les ressources dans l'ordre : les deux ExternalSecrets et l'ObjectStore,
+puis la base, puis la sauvegarde quotidienne.
 
 ```bash
 oc wait --for=condition=Ready "cluster.postgresql.cnpg.io/$DB" -n "$NS" --timeout=600s
 ```
 
-Deux à trois minutes. Puis vérifier le compte : les trois lignes doivent répondre `identical`.
+Deux à trois minutes. Puis vérifier le compte (le mot de passe n'est pas affiché). Attendu : la
+valeur de `DBUSER`.
 
 ```bash
-tools/ha-db/db-account.sh check
+oc get secret "$DB-app" -n "$NS" -o jsonpath='{.data.username}' | base64 -d; echo
 ```
 
-`DIFFERENT` sur l'utilisateur : corriger `DBUSER` dans `env.sh`, ou `cluster.yaml`. `DIFFERENT` sur
-le mot de passe : corriger le compte avant de continuer, sinon Keycloak ne pourra plus se connecter
-après la bascule.
+Rien ne s'affiche, ou la base reste en attente : l'ExternalSecret ne lit pas Vault. La raison est
+dans ses conditions :
+
+```bash
+oc get externalsecret "$DB-app" -n "$NS" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+```
 
 ---
 
@@ -608,16 +628,56 @@ Attendu : une sauvegarde `completed`. **Ne pas migrer tant que ces 4 points ne s
 
 ---
 
-## 8. Migrer les données et basculer Keycloak
+## 8. Migrer les données et brancher Keycloak
 
 **Coupure : environ une minute** pour une petite base (55 s mesurées pour 12 Mo). Le temps de copie
 augmente avec la taille. À faire dans une fenêtre de maintenance.
 
-**Avant la fenêtre**, préparer le changement de la section 8.2 dans une branche (ou une demande de
-fusion) du dépôt de Keycloak, **sans le fusionner** : après la copie, Keycloak ne peut plus
-authentifier personne tant que la bascule n'est pas faite.
+**Avant la fenêtre** :
 
-### 8.1 Copier les données
+- créer le compte de migration (8.1) et vérifier qu'il accède à la base actuelle ;
+- préparer le branchement de Keycloak (8.3) dans une branche (ou une demande de fusion) du dépôt de
+  Keycloak, **sans le fusionner** : après la copie, l'ancienne base est en lecture seule, et
+  Keycloak ne peut plus authentifier personne tant que le branchement n'est pas fait.
+
+Trois comptes interviennent, chacun pour un seul usage :
+
+| Compte | Usage | D'où il vient |
+|---|---|---|
+| Compte de la base (`rhbk-db-app`) | propriétaire des données, utilisé par Keycloak | son entrée Vault (6.1) |
+| Compte de migration (`old-db-account`) | **lire et geler** la base actuelle, le temps de la migration | le compte que Keycloak utilise aujourd'hui (8.1) |
+| Super-utilisateur `postgres` | écrire dans la nouvelle base pendant la copie | local au pod de la base, sans mot de passe : il suffit du droit `oc exec` dans le namespace de la base |
+
+### 8.1 Compte de migration (base actuelle sur VM)
+
+Le script de copie joint la VM depuis un pod temporaire du namespace de la base. Il lui faut, dans
+ce namespace, un Secret avec **le compte que Keycloak utilise aujourd'hui** sur la base actuelle.
+Ce doit être ce compte, et pas un autre compte qui aurait des droits sur la base : le script gèle la
+base en passant **ce compte** en lecture seule et en fermant **ses** sessions. Avec un autre compte,
+l'ancien Keycloak continuerait d'écrire pendant la copie, et ces écritures seraient perdues.
+
+Ce Secret est temporaire, hors de Git : il est supprimé une fois la migration validée (section 9).
+L'utilisateur et le mot de passe sont demandés, sans s'afficher :
+
+```bash
+read -rp 'Utilisateur actuel de Keycloak : ' U; read -rsp 'Mot de passe (non affiché) : ' P; echo; oc create secret generic "$OLD_SECRET" -n "$NS" --from-literal=username="$U" --from-file=password=<(printf %s "$P"); unset P
+```
+
+Vérifier l'accès, bien avant la fenêtre (ne modifie rien). Attendu : `read-only for Keycloak: no`.
+
+```bash
+tools/ha-db/old-db.sh status
+```
+
+`no pg_hba.conf entry` ou délai dépassé : la VM refuse les connexions venant de ce cluster ou de ce
+namespace. Faire ouvrir le `pg_hba.conf` et le pare-feu de la VM pour **tous** les workers du
+cluster (le pod temporaire peut être placé sur n'importe lequel).
+
+Base actuelle dans un pod du cluster : pas de compte de migration. Le script passe par `oc exec`
+dans ce pod (`OLD`, namespace `OLD_NS`) ; renseigner `OLDUSER` si le compte de Keycloak n'est pas
+`DBUSER`.
+
+### 8.2 Copier les données
 
 ```bash
 tools/ha-db/migrate.sh
@@ -626,42 +686,51 @@ tools/ha-db/migrate.sh
 Le script :
 
 1. refuse de continuer si la nouvelle base n'est pas vide ;
-   si la base actuelle est sur une VM, il la joint depuis un pod temporaire `rhbk-db-migrate` du
-   namespace de Keycloak, avec le compte de Keycloak : **aucun compte administrateur ni aucun outil
-   n'est nécessaire sur la VM** ;
-2. passe l'ancienne base **en lecture seule**, pour qu'aucune écriture ne soit oubliée ;
+2. passe l'ancienne base **en lecture seule** pour le compte de Keycloak, pour qu'aucune écriture ne
+   soit oubliée ;
 3. copie les données et garde une copie dans `~/rhbk-db-backup/` — **données sensibles**
-   (comptes, empreintes des mots de passe), à protéger ;
+   (comptes, empreintes des mots de passe), à protéger. Dans la nouvelle base, tout appartient au
+   **compte de la base** (`DBUSER`), quel que soit le propriétaire dans l'ancienne ;
 4. compare le nombre de lignes de chaque table, les index et les contraintes.
 
-En cas d'échec, il rouvre l'ancienne base en écriture et ne bascule rien. En cas de succès,
+En cas d'échec, il rouvre l'ancienne base en écriture et ne change rien d'autre. En cas de succès,
 l'ancienne base **reste** en lecture seule : enchaîner tout de suite.
 
 Pendant la copie, Keycloak est en lecture seule : les pages s'affichent, mais **les connexions
 échouent**, car chaque connexion écrit une session dans la base.
 
-Base sur VM : si `pg_hba.conf` n'autorise que certains nœuds, le pod temporaire, placé sur un autre
-nœud, est refusé (`no pg_hba.conf entry`). Le script s'arrête alors avant toute modification.
+### 8.3 Brancher Keycloak
 
-### 8.2 Basculer Keycloak
+Le changement, préparé à l'avance dans le dépôt de Keycloak, avec les fichiers de
+`gitops/depot-keycloak/overlays/CHANGEME_ENV/` :
 
-Le changement, préparé à l'avance :
-
-1. Copier `gitops/depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` dans l'overlay.
-2. L'ajouter dans `patches` du `kustomization.yaml` de l'overlay (voir `kustomization-example.yaml`).
-   Si l'overlay modifie déjà `spec.db.host`, `spec.instances` ou `poolMaxSize` de la ressource
-   Keycloak, changer ces valeurs à cet endroit plutôt que de les ajouter.
+1. `keycloak-db-externalsecret.yaml` : le compte de la base pour Keycloak, dans **son** namespace
+   (Keycloak ne peut pas lire le Secret `rhbk-db-app` d'un autre namespace). Mêmes valeurs qu'en
+   6.1 : même store, **même entrée Vault**. Il crée le Secret `keycloak-db`.
+2. `patch-keycloak-db.yaml` : la connexion à la nouvelle base. Remplacer
+   `CHANGEME_DATABASE_NAMESPACE` (`NS`) et `CHANGEME_DBNAME`.
+3. Les ajouter au `kustomization.yaml` de l'overlay de Keycloak (voir `kustomization-example.yaml`).
+   Si l'overlay modifie déjà ces champs de la ressource Keycloak, les changer à cet endroit plutôt
+   que de les ajouter. **Keycloak déployé pour la première fois** : écrire ces valeurs directement
+   dans sa ressource Keycloak, sans patch.
 
 Dès que `migrate.sh` a réussi : fusionner, puis dans ArgoCD, **Refresh** puis **Sync** de
 l'Application de Keycloak, sans attendre la synchronisation automatique.
 
-Ce que change le correctif, dans la ressource Keycloak :
+Ce que contient la ressource Keycloak ensuite :
 
 ```yaml
 spec:
   instances: 2
   db:
-    host: rhbk-db-rw
+    host: rhbk-db-rw.<namespace de la base>.svc
+    database: <DBNAME>
+    usernameSecret:
+      name: keycloak-db
+      key: username
+    passwordSecret:
+      name: keycloak-db
+      key: password
     poolMaxSize: 20
   additionalOptions:
     - name: db-url-properties
@@ -670,7 +739,8 @@ spec:
 
 | Réglage | Pourquoi |
 |---|---|
-| `host: rhbk-db-rw` | ce Service désigne toujours le primaire de la nouvelle base |
+| `host: rhbk-db-rw.<namespace>.svc` | ce Service désigne toujours le primaire de la nouvelle base. Depuis un autre namespace, le nom complet est nécessaire |
+| `usernameSecret`, `passwordSecret` | le compte de la base, lu dans la même entrée Vault que celle de la base |
 | `instances: 2` | un pod Keycloak reste disponible si l'autre est perdu |
 | `poolMaxSize: 20` | avec 5, une bascule a bloqué Keycloak environ 7 min : toutes les connexions étaient prises par des requêtes qui s'attendaient entre elles. Pods × pool doit rester sous la limite de la base (100) |
 | `socketTimeout=15` | abandonne en 15 s une connexion morte. **L'augmenter (ex. 600) avant une montée de version de RHBK**, dont la migration peut lancer de longues requêtes |
@@ -678,55 +748,74 @@ spec:
 L'ajout dans `additionalOptions` suppose que cette liste existe déjà dans la ressource Keycloak.
 Si `spec.db` contient `url` au lieu de `host`, remplacer l'adresse dans `url`.
 
-Ne pas faire la bascule avec `oc patch` : ArgoCD annulerait la modification, ou Git et le cluster
-ne correspondraient plus.
-
-### 8.3 Vérifier
+**Réseau** : si le namespace de la base refuse par défaut le trafic entrant (NetworkPolicy), ajouter
+à l'overlay de la base `networkpolicy-allow-keycloak.yaml`, avec le namespace de Keycloak. À
+vérifier avant la fenêtre :
 
 ```bash
-oc rollout status "statefulset/$KC" -n "$NS" --timeout=300s
+oc get networkpolicy -n "$NS"
+```
+
+Ne pas faire le branchement avec `oc patch` : ArgoCD annulerait la modification, ou Git et le
+cluster ne correspondraient plus.
+
+### 8.4 Vérifier
+
+```bash
+oc rollout status "statefulset/$KC" -n "$KC_NS" --timeout=300s
 ```
 
 ```bash
-oc get statefulset "$KC" -n "$NS" -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^KC_DB_(URL_HOST|URL_PROPERTIES|POOL_MAX)'
+oc get statefulset "$KC" -n "$KC_NS" -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^KC_DB_(URL_HOST|URL_PROPERTIES|POOL_MAX)'
 ```
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' "$KC_URL/realms/master"
 ```
 
-Attendu : `KC_DB_URL_HOST=rhbk-db-rw` et `200`. Aucune connexion ne doit rester sur l'ancienne
-base (pod ou VM) :
+Attendu : `KC_DB_URL_HOST=rhbk-db-rw.<namespace de la base>.svc` et `200`. Aucune connexion ne doit
+rester sur l'ancienne base (pod ou VM) :
 
 ```bash
 tools/ha-db/old-db.sh status
 ```
 
-Attendu : `read-only for Keycloak: YES` et `open Keycloak sessions: 0`. Pour finir, **se connecter à la console d'administration** avec un compte existant.
+Attendu : `read-only for Keycloak: YES` et `open Keycloak sessions: 0`. Pour finir, **se connecter
+à la console d'administration** avec un compte existant.
+
+Si le nouveau Keycloak remplace un Keycloak d'un autre cluster, basculer ensuite le trafic (DNS,
+route) vers ce cluster.
 
 ---
 
 ## 9. Revenir en arrière
 
-L'ancienne base est intacte. **Tout ce qui a été modifié depuis la bascule est perdu.**
+L'ancienne base est intacte. **Tout ce qui a été modifié depuis le branchement est perdu.**
 
-1. Rouvrir l'ancienne base en écriture :
+1. Rouvrir l'ancienne base en écriture (il faut encore le compte de migration de la section 8.1) :
 
 ```bash
 tools/ha-db/old-db.sh unfreeze
 ```
 
-2. Annuler la bascule dans Git : `git revert` du changement de la section 8.2, pousser, puis
+2. Annuler le branchement dans Git : `git revert` du changement de la section 8.3, pousser, puis
    **Refresh** et **Sync** de l'Application de Keycloak. Keycloak reprend l'ancienne adresse de la
-   base (le nom de la VM).
-3. Vérifier comme en section 8.3 : `KC_DB_URL_HOST` doit être le nom de la VM.
+   base (le nom de la VM). Si le trafic avait été basculé vers ce cluster, le remettre sur l'ancien
+   Keycloak.
+3. Vérifier comme en section 8.4 : `KC_DB_URL_HOST` doit être le nom de la VM.
 
 La nouvelle base reste en place, sans être utilisée. Avant une nouvelle tentative, elle doit être
 recréée vide (`migrate.sh` refuse une base qui ne l'est pas) : supprimer la ressource Cluster
 `rhbk-db` à la main (la retirer de Git ne la supprime pas, à cause de `Delete=false`), vider le
-dossier `rhbk-db/` du bucket (sinon la nouvelle base refuse d'y archiver), puis resynchroniser.
+dossier `rhbk-db/` du bucket (sinon la nouvelle base refuse d'y archiver), puis resynchroniser
+l'Application de la base.
 
-Ne supprimer l'ancienne base qu'après plusieurs jours sans incident.
+Après plusieurs jours sans incident : supprimer le compte de migration, puis, plus tard, l'ancienne
+base.
+
+```bash
+oc delete secret "$OLD_SECRET" -n "$NS"
+```
 
 ---
 
@@ -809,9 +898,10 @@ E
 ### Restaurer pour de vrai (base perdue ou données corrompues)
 
 On ne restaure pas *dans* la base existante : on crée une **nouvelle** base à partir des
-sauvegardes, puis on y branche Keycloak. Tout se fait dans le dépôt de Keycloak.
+sauvegardes, puis on y branche Keycloak. La base se restaure dans le dépôt de la base, le
+branchement se fait dans celui de Keycloak.
 
-1. Ajouter à l'overlay le fichier `cluster-restore.yaml` ci-dessous. Y remplacer `rhbk-dbv2` si
+1. Ajouter à l'overlay de la base le fichier `cluster-restore.yaml` ci-dessous. Y remplacer `rhbk-dbv2` si
    besoin (nom de la nouvelle base), la date visée **en UTC**, et les mêmes valeurs `CHANGEME` que
    dans `cluster.yaml`. Sans la ligne `recoveryTarget`, la base revient au dernier état connu. Elle
    archive sous un **autre** `serverName` que l'ancienne, pour ne pas écraser ses sauvegardes.
@@ -884,8 +974,9 @@ spec:
 oc wait --for=condition=Ready cluster.postgresql.cnpg.io/rhbk-dbv2 -n "$NS" --timeout=1800s
 ```
 
-3. Contrôler les données. Puis, dans `patch-keycloak-db.yaml`, mettre `rhbk-dbv2-rw` comme adresse,
-   et dans `scheduledbackup.yaml`, `rhbk-dbv2` comme cluster ; pousser et synchroniser.
+3. Contrôler les données. Puis, dans le dépôt de la base, mettre `rhbk-dbv2` comme cluster dans
+   `scheduledbackup.yaml` ; dans celui de Keycloak, mettre `rhbk-dbv2-rw.<namespace de la base>.svc`
+   comme adresse (`patch-keycloak-db.yaml`) ; pousser et synchroniser les deux Applications.
 4. Dans `env.sh`, mettre `DB=rhbk-dbv2`. Le compte reste le Secret `rhbk-db-app`, utilisé par les
    deux bases.
 
@@ -895,19 +986,16 @@ L'ancienne base reste en place (`Delete=false`) jusqu'à sa suppression volontai
 
 Le compte de la base et celui de Keycloak viennent de la même entrée de Vault : modifier le mot de
 passe dans Vault, puis forcer la mise à jour des deux Secrets sans attendre leur rafraîchissement
-(1 h) :
+(1 h), chacun dans son namespace :
 
 ```bash
-for e in "$DB-app" "$KC_SECRET"; do oc annotate externalsecret "$e" -n "$NS" force-sync="$(date +%s)" --overwrite; done
+oc annotate externalsecret "$DB-app" -n "$NS" force-sync="$(date +%s)" --overwrite; oc annotate externalsecret keycloak-db -n "$KC_NS" force-sync="$(date +%s)" --overwrite
 ```
-
-(La boucle suppose que l'ExternalSecret de Keycloak porte le nom de son Secret, `KC_SECRET` :
-sinon, mettre son nom, donné par `oc get externalsecret -n "$NS"`.)
 
 La base applique le nouveau mot de passe d'elle-même. Redémarrer ensuite Keycloak :
 
 ```bash
-oc rollout restart "statefulset/$KC" -n "$NS"
+oc rollout restart "statefulset/$KC" -n "$KC_NS"
 ```
 
 ### Mettre à jour
@@ -948,6 +1036,9 @@ Attendu : `True`.
 | Coupure de 3 min à l'arrêt d'une instance | l'arrêt « doux » attend 180 s que Keycloak ferme ses connexions | `smartShutdownTimeout: 10` |
 | Coupure de plusieurs minutes en ajoutant les sauvegardes | le primaire sans archivage est redémarré sur place, sans bascule | activer les sauvegardes dès la création |
 | Après une bascule, Keycloak reste `0/1`, `acquisition timeout` dans ses logs | pool de connexions saturé | `poolMaxSize: 20` ; en urgence, redémarrer ses pods |
+| Keycloak ne joint pas la base (`Connection refused`, délai dépassé, `UnknownHost`) | adresse incomplète, ou NetworkPolicy du namespace de la base | adresse `rhbk-db-rw.<namespace de la base>.svc` ; `networkpolicy-allow-keycloak.yaml` (section 8.3) |
+| `password authentication failed` dans les logs de Keycloak | Secret `keycloak-db` différent de `rhbk-db-app` | même entrée Vault des deux côtés ; forcer la mise à jour (section 11, « Changer le mot de passe ») |
+| `migrate.sh` ou `old-db.sh` : `secret "old-db-account" not found` | compte de migration absent ou supprimé | le recréer (section 8.1) |
 | `barman-cloud` refusé par OpenShift (SCC) | UID fixe dans le manifeste officiel | correctif de la section 5 |
 | `ImagePullBackOff` | image absente de Quay, empreinte différente, ou accès refusé | `mirror-images.sh check`, puis les vérifications de la section 3.3 |
 | Le CSV de l'opérateur n'apparaît pas (cluster déconnecté) | catalogue ou paquet OLM (images 5 et 6) inaccessibles | `oc get catalogsource,pods -n openshift-marketplace` ; `oc describe installplan -n cnpg-system` |
@@ -960,7 +1051,7 @@ Attendu : `True`.
 | `Peer authentication failed` avec `psql` | pas d'utilisateur précisé | ajouter `-U postgres` |
 | ArgoCD `OutOfSync` sur le Cluster | valeur par défaut ajoutée par l'opérateur | écrire `enabled: true` dans `plugins` |
 | ArgoCD refuse de synchroniser : `… is not permitted in project` | le projet ArgoCD n'autorise pas ce type de ressource ou ce namespace | compléter le projet (section 13) |
-| Synchronisation de l'overlay en erreur : `could not find the requested resource` | l'opérateur ou le plugin n'est pas encore installé | sections 4 et 5 d'abord, puis resynchroniser |
+| Synchronisation de l'Application de la base en erreur : `could not find the requested resource` | l'opérateur ou le plugin n'est pas encore installé | sections 4 et 5 d'abord, puis resynchroniser |
 | Subscription synchronisée, mais pas d'opérateur | l'installation attend son approbation | approuver l'InstallPlan (section 4) |
 | Une modification faite avec `oc patch` disparaît | ArgoCD rétablit ce qui est dans Git | faire la modification dans Git |
 
@@ -991,23 +1082,25 @@ Les valeurs à remplacer commencent toutes par `CHANGEME` (`grep -rn CHANGEME gi
 |---|---|
 | 4. Opérateur | `depot-operateurs/operators/cnpg/`, `depot-operateurs/argocd/applications/cnpg-operator.yaml` |
 | 5. Plugin | `depot-operateurs/operators/cnpg-barman-plugin/`, `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` |
-| 6.1 Compte | généré par `tools/ha-db/db-account.sh vault` (`rhbk-db-app.yaml`) |
-| 6.2 Bucket | `depot-keycloak/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` |
-| 6.3 Réglages de sauvegarde | `depot-keycloak/overlays/CHANGEME_ENV/database-backup.yaml` |
-| 6.4, 6.5 Base et sauvegarde quotidienne | `depot-keycloak/base/database/` |
-| 6.6 Overlay | `depot-keycloak/overlays/CHANGEME_ENV/kustomization-example.yaml` |
-| 8.2 Bascule de Keycloak | `depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` |
+| 6.1 Compte de la base | `depot-base-de-donnees/overlays/CHANGEME_ENV/rhbk-db-app.yaml` |
+| 6.2 Bucket | `depot-base-de-donnees/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` |
+| 6.3 Réglages de sauvegarde | `depot-base-de-donnees/overlays/CHANGEME_ENV/database-backup.yaml` |
+| 6.4, 6.5 Base et sauvegarde quotidienne | `depot-base-de-donnees/base/database/` |
+| 6.6 Overlay et Application de la base | `depot-base-de-donnees/overlays/CHANGEME_ENV/kustomization.yaml`, `depot-base-de-donnees/argocd/rhbk-db.yaml` |
+| 8.3 Branchement de Keycloak | `depot-keycloak/overlays/CHANGEME_ENV/` (`keycloak-db-externalsecret.yaml`, `patch-keycloak-db.yaml`, `kustomization-example.yaml`) |
+| 8.3 Réseau, si besoin | `depot-base-de-donnees/overlays/CHANGEME_ENV/networkpolicy-allow-keycloak.yaml` |
 
 Les scripts de `tools/ha-db/` se lancent depuis un poste, hors de Git, depuis le dossier qui contient
-`tools/`.
+`tools/`. Le compte de migration (section 8.1) est le seul objet créé hors de Git, pour la durée de
+la migration.
 
 ### Ordre de création
 
 Les annotations `argocd.argoproj.io/sync-wave` des fichiers fixent l'ordre, dans l'Application de
-Keycloak : les ExternalSecrets et l'ObjectStore (`-1`), puis la base (`0`), puis la sauvegarde
+la base : les ExternalSecrets et l'ObjectStore (`-1`), puis la base (`0`), puis la sauvegarde
 quotidienne (`1`). L'opérateur et le plugin, dans deux autres Applications, doivent être installés
-avant : l'annotation `SkipDryRunOnMissingResource=true` évite seulement une erreur de validation
-tant que leurs types de ressources n'existent pas.
+avant : l'option `SkipDryRunOnMissingResource=true` évite seulement une erreur de validation tant
+que leurs types de ressources n'existent pas. Keycloak n'est branché qu'à la section 8.3.
 
 ### Projet ArgoCD
 
@@ -1020,9 +1113,10 @@ autoriser :
 | Ressources à l'échelle du cluster | `Namespace`, `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding` |
 | Ressources des namespaces | celles d'OLM (`OperatorGroup`, `Subscription`), de cert-manager (`Issuer`, `Certificate`), ainsi que `Deployment`, `Service`, `ServiceAccount`, `Secret`, `Role`, `RoleBinding` |
 
-Le projet de l'Application de Keycloak doit autoriser, dans son namespace, les types
+Le projet de l'Application de la base doit autoriser, dans le namespace de la base, les types
 `Cluster`, `ScheduledBackup` (groupe `postgresql.cnpg.io`), `ObjectStore` (groupe
-`barmancloud.cnpg.io`) et `ExternalSecret`.
+`barmancloud.cnpg.io`), `ExternalSecret` et, si besoin, `NetworkPolicy`. Celui de Keycloak doit
+autoriser `ExternalSecret` dans le namespace de Keycloak.
 
 Le compte de service d'ArgoCD doit aussi avoir les droits correspondants dans le cluster. Avec
 l'instance d'ArgoCD de la plateforme (`openshift-gitops`), c'est en général déjà le cas pour les

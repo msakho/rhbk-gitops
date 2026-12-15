@@ -135,7 +135,7 @@ oc get keycloak -n rhbk -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spe
   ```
 
 - `host` est une VM : renseigner `OLDHOST` (et `OLDPORT`, `OLDDBNAME` si besoin). `DBUSER` est
-  l'utilisateur du Secret de Keycloak (`KC_SECRET`), `DBNAME` le nom de la base (le même que sur la
+  l'utilisateur du Secret de Keycloak (`OLD_SECRET`, avec ses clés `OLD_SECRET_USER` et `OLD_SECRET_PASS`), `DBNAME` le nom de la base (le même que sur la
   VM, sauf raison contraire). Si `spec.db` contient `url` au lieu de `host`, adapter la section 7.2.
 
 Puis, **dans chaque terminal** :
@@ -520,7 +520,7 @@ compte est créé à partir de valeurs fournies, quel que soit l'endroit où tou
 (pod ou VM).
 
 **Option A — Vault, avec GitOps (recommandée).** Le Secret de base de données de Keycloak
-(`KC_SECRET`) est créé par un ExternalSecret : le script en reprend le chemin et les clés dans
+(`OLD_SECRET`) est créé par un ExternalSecret : le script en reprend le chemin et les clés dans
 Vault, et écrit l'ExternalSecret du nouveau compte. Aucune valeur secrète n'est affichée ni écrite
 dans le fichier.
 

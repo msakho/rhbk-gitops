@@ -9,10 +9,11 @@ archive). Les numéros de section sont ceux du document.
 |---|---|
 | `tools/ha-db/` | scripts appelés par le document, lancés depuis un poste, depuis le dossier qui contient `tools/` |
 | `gitops/depot-operateurs/` | opérateur CloudNativePG et plugin de sauvegarde, à mettre dans le dépôt Git des opérateurs (sections 4 et 5) |
-| `gitops/depot-keycloak/` | la base (`base/database`) et les fichiers de l'overlay de l'environnement, à mettre dans le dépôt Git de Keycloak (sections 6 et 8.2) |
+| `gitops/depot-base-de-donnees/` | la base, **séparée de Keycloak** : `base/database` et l'overlay de l'environnement, à mettre dans le dépôt (ou le dossier) dédié à la base, avec sa propre Application ArgoCD (section 6) |
+| `gitops/depot-keycloak/` | le branchement de Keycloak sur la nouvelle base, à ajouter à l'overlay de Keycloak le jour de la migration (section 8.3) |
 
-Les noms `depot-operateurs`, `depot-keycloak` et `CHANGEME_ENV` sont génériques : les adapter à
-l'organisation des dépôts existants.
+Les noms `depot-operateurs`, `depot-base-de-donnees`, `depot-keycloak` et `CHANGEME_ENV` sont
+génériques : les adapter à l'organisation des dépôts existants.
 
 ## Scripts (`tools/ha-db/`)
 
@@ -20,9 +21,8 @@ l'organisation des dépôts existants.
 |---|---|
 | `env.example.sh` : à copier en `env.sh` et à compléter, puis `source tools/ha-db/env.sh` dans chaque terminal | 3.2 |
 | `images.txt`, `mirror-images.sh` : images à copier dans Quay | 3.3 |
-| `db-account.sh` : compte de la nouvelle base, depuis Vault, et vérification | 6.1, 6.6 |
-| `migrate.sh` : copie des données de la VM vers la nouvelle base | 8.1 |
-| `old-db.sh` : état de l'ancienne base, retour en écriture | 8.3, 9 |
+| `migrate.sh` : copie des données de la VM vers la nouvelle base | 8.2 |
+| `old-db.sh` : état de l'ancienne base (et test du compte de migration), retour en écriture | 8.1, 8.4, 9 |
 | `test-restore.sh` | 10.1 |
 | `test-failover.sh` | 10.2, 10.3 |
 | `old-db.lib.sh`, `report.py` : utilisés par les scripts ci-dessus | — |
@@ -39,23 +39,31 @@ grep -rn CHANGEME gitops
 |---|---|---|
 | `CHANGEME_OPERATORS_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` (et `path` si besoin) | `depot-operateurs/argocd/applications/*.yaml` | 4, 5, 13 |
 | `CHANGEME_CATALOG` (valeur de `CATALOG` dans `env.sh`) | `depot-operateurs/operators/cnpg/subscription.yaml` | 3.3, 4 |
-| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/` (`kustomization.yaml`, `rolebindings.yaml`) | 5 |
-| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_*` (clés du bucket dans Vault) | `depot-keycloak/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` | 6.2 |
-| `CHANGEME_S3_URL`, `CHANGEME_S3_BUCKET` | `depot-keycloak/overlays/CHANGEME_ENV/database-backup.yaml` | 6.3 |
-| `CHANGEME_DBNAME`, `CHANGEME_DBUSER` (base et compte actuels de Keycloak) | `depot-keycloak/base/database/cluster.yaml` | 6.4 |
-| `CHANGEME_BLOCK_STORAGECLASS` (stockage bloc) | `depot-keycloak/base/database/cluster.yaml` | 6.4 |
-| `CHANGEME_ENV` (nom du dossier) | l'overlay de l'environnement | 6 |
+| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/` (`kustomization.yaml`, `rolebindings.yaml`) ; `depot-base-de-donnees/overlays/CHANGEME_ENV/kustomization.yaml` ; `depot-base-de-donnees/argocd/rhbk-db.yaml` | 5, 6.6 |
+| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_DB`, `CHANGEME_VAULT_KEY_DB_*` (compte de la base dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_ENV/rhbk-db-app.yaml` ; les **mêmes** valeurs dans `depot-keycloak/overlays/CHANGEME_ENV/keycloak-db-externalsecret.yaml` | 6.1, 8.3 |
+| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_S3`, `CHANGEME_VAULT_KEY_*` (clés du bucket dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` | 6.2 |
+| `CHANGEME_S3_URL`, `CHANGEME_S3_BUCKET` | `depot-base-de-donnees/overlays/CHANGEME_ENV/database-backup.yaml` | 6.3 |
+| `CHANGEME_DBNAME`, `CHANGEME_DBUSER` (nom de la base, utilisateur du compte de la base) | `depot-base-de-donnees/base/database/cluster.yaml` | 6.4 |
+| `CHANGEME_BLOCK_STORAGECLASS` (stockage bloc) | `depot-base-de-donnees/base/database/cluster.yaml` | 6.4 |
+| `CHANGEME_DATABASE_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` | `depot-base-de-donnees/argocd/rhbk-db.yaml` (exemple d'Application) | 6.6, 13 |
+| `CHANGEME_DATABASE_NAMESPACE`, `CHANGEME_DBNAME` | `depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` | 8.3 |
+| `CHANGEME_KEYCLOAK_NAMESPACE` | `depot-base-de-donnees/overlays/CHANGEME_ENV/networkpolicy-allow-keycloak.yaml` (si besoin) | 8.3 |
+| `CHANGEME_ENV` (nom du dossier) | les overlays de l'environnement | 6, 8.3 |
 
 ## Points d'attention
 
-- **Compte de la base** : pas de fichier fourni. `tools/ha-db/db-account.sh vault` écrit
-  `rhbk-db-app.yaml` à partir du Secret de base de données de Keycloak (section 6.1).
+- **Comptes** : la base a son propre compte, dans sa propre entrée Vault (`rhbk-db-app.yaml`).
+  Keycloak lit la même entrée avec son propre ExternalSecret (`keycloak-db-externalsecret.yaml`).
+  Le compte de migration (section 8.1) est un Secret temporaire, créé à la main avant la migration
+  et supprimé ensuite : c'est le compte que Keycloak utilise aujourd'hui sur la VM.
 - **Plugin** : `manifest.yaml` est le manifeste officiel v0.16.0, à ne pas modifier. Les
   correctifs sont dans `kustomization.yaml`. Les images y sont fixées par empreinte, comme dans
   `images.txt`.
 - **Opérateur** : version 1.30.2 (`startingCSV`, celle des images de `images.txt`), mises à jour en
   approbation `Manual`. L'installation doit être approuvée une fois (section 4).
-- **Bascule de Keycloak** : `patch-keycloak-db.yaml` ne s'ajoute à l'overlay qu'à la section 8.2,
-  dans un changement préparé à l'avance. Voir `kustomization-example.yaml`.
+- **Branchement de Keycloak** : les fichiers de `depot-keycloak/` ne s'ajoutent à l'overlay de
+  Keycloak qu'à la section 8.3, dans un changement préparé à l'avance. Voir
+  `kustomization-example.yaml`. Pour un Keycloak déployé pour la première fois, mettre ces valeurs
+  directement dans sa ressource Keycloak.
 - **Noms des ressources** : `rhbk-db` et `rhbk-db-backup`, comme dans `env.example.sh`. Les changer
   dans les fichiers et dans `env.sh` à la fois.

@@ -1,0 +1,20 @@
+# Only needed if the namespace of the database denies incoming traffic by default (NetworkPolicy):
+# lets the pods of Keycloak reach PostgreSQL. Add it to kustomization.yaml in that case.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-to-rhbk-db
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: rhbk-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: CHANGEME_KEYCLOAK_NAMESPACE
+      ports:
+        - protocol: TCP
+          port: 5432

@@ -10,6 +10,8 @@
 #   db-account.sh check         compares $DB-app with $KC_SECRET and DBUSER (identical / DIFFERENT)
 # Usage: source env.sh, then: db-account.sh vault|prompt|check
 set -euo pipefail
+# Same account as Keycloak (guide of the POC): KC_SECRET* default to OLD_SECRET* of env.sh.
+KC_SECRET=${KC_SECRET:-${OLD_SECRET:-}}; KC_SECRET_USER=${KC_SECRET_USER:-${OLD_SECRET_USER:-}}; KC_SECRET_PASS=${KC_SECRET_PASS:-${OLD_SECRET_PASS:-}}
 : "${NS:?source env.sh first}" "${DB:?}" "${DBUSER:?}" "${KC_SECRET:?}" "${KC_SECRET_USER:?}" "${KC_SECRET_PASS:?}"
 
 case "${1:-}" in

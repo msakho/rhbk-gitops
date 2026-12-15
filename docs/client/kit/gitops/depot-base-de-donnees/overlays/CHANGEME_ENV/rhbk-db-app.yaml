@@ -1,0 +1,39 @@
+# Account of the new database: its OWN Vault entry (user and password), not the account of an
+# existing Keycloak. CloudNativePG creates the user with this password (owner of the database),
+# and applies a later password change by itself (label cnpg.io/reload).
+# Keycloak reads the SAME Vault entry, with its own ExternalSecret in its namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: rhbk-db-app
+  annotations:
+    # Created before the database (wave 0), which needs it.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: CHANGEME_SECRET_STORE
+  target:
+    name: rhbk-db-app
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      # Format expected by CloudNativePG.
+      type: kubernetes.io/basic-auth
+      metadata:
+        labels:
+          cnpg.io/reload: "true"
+      data:
+        username: "{{ .username }}"
+        password: "{{ .password }}"
+  data:
+    - secretKey: username
+      remoteRef:
+        key: CHANGEME_VAULT_PATH_DB
+        property: CHANGEME_VAULT_KEY_DB_USER
+    - secretKey: password
+      remoteRef:
+        key: CHANGEME_VAULT_PATH_DB
+        property: CHANGEME_VAULT_KEY_DB_PASSWORD

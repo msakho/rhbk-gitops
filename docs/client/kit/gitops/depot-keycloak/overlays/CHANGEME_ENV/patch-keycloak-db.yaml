@@ -1,12 +1,27 @@
-# Patch of the Keycloak resource (JSON 6902), at the switch (guide, section 8.2).
-# Keycloak uses the high-availability database: this Service always points to the primary.
-- op: replace
+# Connection of Keycloak to the new database (guide, section 8.3), patch of the Keycloak resource
+# (JSON 6902). For a NEW Keycloak resource, write these values in it directly instead.
+# "add" also replaces a value that is already set.
+# Service of the primary of the database, in ITS namespace: it always points to the primary.
+- op: add
   path: /spec/db/host
-  value: rhbk-db-rw
+  value: rhbk-db-rw.CHANGEME_DATABASE_NAMESPACE.svc
+- op: add
+  path: /spec/db/database
+  value: CHANGEME_DBNAME
+# Account of the database: Secret created by keycloak-db-externalsecret.yaml.
+- op: add
+  path: /spec/db/usernameSecret
+  value:
+    name: keycloak-db
+    key: username
+- op: add
+  path: /spec/db/passwordSecret
+  value:
+    name: keycloak-db
+    key: password
 # Pool of 20 connections per pod (pods x 20 must stay under the database limit, 100).
 # With 5, a database failover can deadlock Keycloak: all connections held by requests waiting
 # for a lock whose owner waits for a connection.
-# "add" also works if poolMaxSize is already set.
 - op: add
   path: /spec/db/poolMaxSize
   value: 20

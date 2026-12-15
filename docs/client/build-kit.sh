@@ -10,8 +10,11 @@ MANIFEST_SHA=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 A=$T/rhbk-ha-db; mkdir -p "$A/tools"
 cp -R "$ROOT/tools/ha-db" "$A/tools/"; rm -f "$A/tools/ha-db/env.sh"
+# db-account.sh: same account as an existing Keycloak (guide of the POC). The client document gives
+# the new database its own account (rhbk-db-app.yaml of the GitOps files).
+rm -f "$A/tools/ha-db/db-account.sh"
 # References to the guide of the POC become references to the client document.
-sed -i.bak 's#(guide docs/base-ha.md, step 7)#(guide, section 8.2)#' "$A/tools/ha-db/migrate.sh"
+sed -i.bak 's#(guide docs/base-ha.md, step 7)#(guide, section 8.3)#' "$A/tools/ha-db/migrate.sh"
 sed -i.bak 's#(rollback, guide docs/base-ha.md, step 8)#(rollback, guide, section 9)#' "$A/tools/ha-db/old-db.sh"
 sed -i.bak 's#(guide, section 2.3)#(guide, section 3.3)#' "$A/tools/ha-db/env.example.sh"
 rm -f "$A"/tools/ha-db/*.bak
