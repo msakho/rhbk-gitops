@@ -390,6 +390,19 @@ La supprimer :
 oc delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found
 ```
 
+### Plugin déjà installé avec l'ancienne organisation (jusqu'à la V1.5)
+
+Les fichiers étaient alors directement dans `cnpg-barman-plugin/`. Passer à `base/` et `overlays/` dans
+cet ordre, pour que l'Application ne pointe jamais sur un dossier vide :
+
+1. Ajouter `base/` et `overlays/<cluster>/`, **sans supprimer** les anciens fichiers. Pousser.
+2. Dans l'Application du plugin, changer `path` pour l'overlay du cluster.
+3. Actualiser (*Refresh*) et regarder les différences : au plus le Deployment `barman-cloud`, et
+   **aucune suppression**. Sinon, ne pas synchroniser.
+4. Synchroniser, sans l'option `Prune`, puis refaire les vérifications ci-dessus.
+5. Supprimer les trois anciens fichiers à la racine de `cnpg-barman-plugin/` (`kustomization.yaml`,
+   `manifest.yaml`, `rolebindings.yaml`) et pousser. L'Application doit rester `Synced`.
+
 ---
 
 ## 6. Créer la base
