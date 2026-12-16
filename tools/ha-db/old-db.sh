@@ -14,7 +14,7 @@ case "${1:-}" in
       -c "select 'open Keycloak sessions: '||count(*) from pg_stat_activity where usename=$WHO and pid<>pg_backend_pid()" ;;
   unfreeze)
     old_start
-    old psql -c "ALTER ROLE $ROLE RESET default_transaction_read_only"
+    old_unfreeze
     echo "old database back to read-write" ;;
   *) echo "usage: $0 status|unfreeze" >&2; exit 2 ;;
 esac

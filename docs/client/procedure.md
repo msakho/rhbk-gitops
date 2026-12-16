@@ -788,6 +788,33 @@ Attendu : `read-only for Keycloak: YES` et `open Keycloak sessions: 0`. Pour fin
 Si le nouveau Keycloak remplace un Keycloak d'un autre cluster, basculer ensuite le trafic (DNS,
 route) vers ce cluster.
 
+### 8.5 Tester la copie sans basculer
+
+Pour répéter la copie avant la vraie migration, sans nouveau Keycloak. **Le Keycloak actuel ne peut
+plus authentifier personne pendant le test**, et les sessions ouvertes sur la base sont coupées :
+prévenir les utilisateurs, et ne pas le faire en production hors d'une fenêtre de maintenance.
+
+1. Copier, puis rouvrir aussitôt l'ancienne base en écriture. Les trois commandes sont sur une ligne pour
+   que la réouverture ait lieu même si la copie échoue :
+
+   ```bash
+   tools/ha-db/migrate.sh; tools/ha-db/old-db.sh unfreeze; tools/ha-db/old-db.sh status
+   ```
+
+   Attendu : `identical: … tables, … rows`, `OK`, puis `read-only for Keycloak: no`.
+
+2. Se connecter au Keycloak actuel. Une première tentative peut échouer, le temps qu'il rouvre ses
+   connexions ; la suivante doit réussir.
+3. Avant la vraie migration, vider la nouvelle base (ci-dessous) et supprimer les copies de
+   `~/rhbk-db-backup/`, qui contiennent des données sensibles.
+
+**Vider la nouvelle base.** Cette commande efface **toutes** ses données : jamais quand un Keycloak
+l'utilise.
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc exec -n "$NS" "$P" -c postgres -- psql -U postgres -d "$DBNAME" -c 'drop schema public cascade' -c 'create schema public authorization pg_database_owner' -c 'grant usage on schema public to public'
+```
+
 ---
 
 ## 9. Revenir en arrière
@@ -806,11 +833,9 @@ tools/ha-db/old-db.sh unfreeze
    Keycloak.
 3. Vérifier comme en section 8.4 : `KC_DB_URL_HOST` doit être le nom de la VM.
 
-La nouvelle base reste en place, sans être utilisée. Avant une nouvelle tentative, elle doit être
-recréée vide (`migrate.sh` refuse une base qui ne l'est pas) : supprimer la ressource Cluster
-`rhbk-db` à la main (la retirer de Git ne la supprime pas, à cause de `Delete=false`), vider le
-dossier `rhbk-db/` du bucket (sinon la nouvelle base refuse d'y archiver), puis resynchroniser
-l'Application de la base.
+La nouvelle base reste en place, sans être utilisée. Avant une nouvelle tentative, la vider, une fois
+que plus aucun Keycloak ne l'utilise (commande à la fin de la section 8.5) : `migrate.sh` refuse une
+base qui ne l'est pas.
 
 Après plusieurs jours sans incident : supprimer le compte de migration, puis, plus tard, l'ancienne
 base.

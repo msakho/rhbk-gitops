@@ -6,7 +6,7 @@
 # This account must be the one Keycloak uses: freezing makes IT read-only and ends ITS sessions.
 # KC_SECRET, KC_SECRET_USER and KC_SECRET_PASS are still accepted for OLD_SECRET*.
 # Defines: old (runs a command against the old database), ODB (its database name),
-# ROLE and WHO (the Keycloak user, in ALTER ROLE and in a query), old_start, old_stop.
+# ROLE and WHO (the Keycloak user, in ALTER ROLE and in a query), old_start, old_unfreeze, old_stop.
 POD=rhbk-db-migrate
 OLD_SECRET=${OLD_SECRET:-${KC_SECRET:-}}
 OLD_SECRET_USER=${OLD_SECRET_USER:-${KC_SECRET_USER:-username}}
@@ -66,5 +66,11 @@ EOF
     ROLE="\"$OU\""; WHO="'$OU'"
     old() { oc exec -i -n "$OLD_NS" "$OLD" -- "$@"; }
   fi
+}
+# Back to read-write. The sessions opened during the freeze keep their read-only setting: they are
+# ended too, Keycloak opens new ones by itself.
+old_unfreeze() {
+  old psql -d "$ODB" -c "ALTER ROLE $ROLE RESET default_transaction_read_only" || return 1
+  old psql -d "$ODB" -qAt -c "select pg_terminate_backend(pid) from pg_stat_activity where usename=$WHO and pid<>pg_backend_pid()" >/dev/null
 }
 old_stop() { [ -z "${OLDHOST:-}" ] || oc delete pod $POD -n "$NS" --ignore-not-found >/dev/null; }

@@ -23,8 +23,8 @@ done=yes
 finish() {
   rm -rf "$T"
   if [ $done != yes ]; then
-    echo "FAILED: old database set back to read-write, Keycloak not switched" >&2
-    old psql -c "ALTER ROLE $ROLE RESET default_transaction_read_only" >&2
+    if old_unfreeze >&2; then echo "FAILED: old database set back to read-write, Keycloak not switched" >&2
+    else echo "FAILED, and the old database may still be READ-ONLY: run old-db.sh unfreeze" >&2; fi
   fi
   old_stop
 }

@@ -62,7 +62,8 @@ sans limite de durée ni de taille. Le choix reste réversible : un support paya
 Ces durées viennent d'un cluster de démonstration dont tous les nœuds sont dans la même zone, et la
 perte d'un nœud n'a été mesurée qu'une fois. **Elles sont à refaire sur la plateforme cible**
 (section 10). La migration depuis une VM a été simulée par une base PostgreSQL 15 placée hors du
-namespace de Keycloak et jointe seulement par le réseau.
+namespace de Keycloak et jointe seulement par le réseau. La
+copie a aussi été testée en local de PostgreSQL 13 vers 18.
 
 ### 2.5 Risques et points d'attention
 
