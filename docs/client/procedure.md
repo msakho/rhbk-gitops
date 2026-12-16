@@ -701,6 +701,17 @@ l'ancienne base **reste** en lecture seule : enchaîner tout de suite.
 Pendant la copie, Keycloak est en lecture seule : les pages s'affichent, mais **les connexions
 échouent**, car chaque connexion écrit une session dans la base.
 
+**Sans mettre l'ancienne base en lecture seule** : arrêter d'abord l'ancien Keycloak (`instances: 0`
+dans sa ressource, sur son cluster), puis lancer :
+
+```bash
+tools/ha-db/migrate.sh --no-freeze
+```
+
+Le script ne change alors rien sur l'ancienne base. Il affiche le nombre de sessions ouvertes de
+Keycloak : **il doit être à 0**. Sinon, l'ancien Keycloak écrit encore, et ce qu'il écrit après le début
+de la copie est perdu. Ne pas redémarrer l'ancien Keycloak ensuite, sauf pour un retour en arrière.
+
 ### 8.3 Brancher Keycloak
 
 Le changement, préparé à l'avance dans le dépôt de Keycloak, avec les fichiers de
@@ -790,23 +801,21 @@ route) vers ce cluster.
 
 ### 8.5 Tester la copie sans basculer
 
-Pour répéter la copie avant la vraie migration, sans nouveau Keycloak. **Le Keycloak actuel ne peut
-plus authentifier personne pendant le test**, et les sessions ouvertes sur la base sont coupées :
-prévenir les utilisateurs, et ne pas le faire en production hors d'une fenêtre de maintenance.
+Pour répéter la copie avant la vraie migration, sans nouveau Keycloak et **sans coupure** : avec
+`--no-freeze`, l'ancienne base n'est ni modifiée ni mise en lecture seule, et le Keycloak actuel
+continue de fonctionner.
 
-1. Copier, puis rouvrir aussitôt l'ancienne base en écriture. Les trois commandes sont sur une ligne pour
-   que la réouverture ait lieu même si la copie échoue :
+```bash
+tools/ha-db/migrate.sh --no-freeze
+```
 
-   ```bash
-   tools/ha-db/migrate.sh; tools/ha-db/old-db.sh unfreeze; tools/ha-db/old-db.sh status
-   ```
+La copie est l'état de la base au début de l'export. Keycloak continuant d'écrire, quelques tables
+peuvent avoir un nombre de lignes différent (sessions, événements) : le script les affiche, c'est
+normal. Attendu : `identical: indexes and constraints`, puis `OK, TEST COPY ONLY`.
 
-   Attendu : `identical: … tables, … rows`, `OK`, puis `read-only for Keycloak: no`.
-
-2. Se connecter au Keycloak actuel. Une première tentative peut échouer, le temps qu'il rouvre ses
-   connexions ; la suivante doit réussir.
-3. Avant la vraie migration, vider la nouvelle base (ci-dessous) et supprimer les copies de
-   `~/rhbk-db-backup/`, qui contiennent des données sensibles.
+**Cette copie ne sert qu'au test** : ne pas y brancher Keycloak. Avant la vraie migration, vider la
+nouvelle base (ci-dessous) et supprimer les copies de `~/rhbk-db-backup/`, qui contiennent des données
+sensibles.
 
 **Vider la nouvelle base.** Cette commande efface **toutes** ses données : jamais quand un Keycloak
 l'utilise.
@@ -821,7 +830,8 @@ P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.curre
 
 L'ancienne base est intacte. **Tout ce qui a été modifié depuis le branchement est perdu.**
 
-1. Rouvrir l'ancienne base en écriture (il faut encore le compte de migration de la section 8.1) :
+1. Rouvrir l'ancienne base en écriture (il faut encore le compte de migration de la section 8.1). Après
+   une copie avec `--no-freeze`, remettre plutôt `instances` à sa valeur sur l'ancien Keycloak :
 
 ```bash
 tools/ha-db/old-db.sh unfreeze
