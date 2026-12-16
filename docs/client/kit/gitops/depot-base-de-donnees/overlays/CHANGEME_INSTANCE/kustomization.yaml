@@ -1,0 +1,41 @@
+# The database of one instance (CHANGEME_INSTANCE), in its own namespace (not the one of Keycloak).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: CHANGEME_NAMESPACE
+resources:
+  # Account of the database, from its own Vault entry.
+  - rhbk-db-app.yaml
+  # Keys of the S3 bucket, from Vault.
+  - s3-credentials-externalsecret.yaml
+  # Where and how the backups are stored.
+  - database-backup.yaml
+  # The database and its daily backup (common to all the instances).
+  - ../../base/database
+  # Only if the namespaces are isolated by NetworkPolicies (guide, section 8.3):
+  # - networkpolicy-allow-keycloak.yaml
+
+# Values of this instance, in place of the CHANGEME values of base/database/cluster.yaml.
+patches:
+  - target:
+      kind: Cluster
+      name: rhbk-db
+    patch: |-
+      # Name of the ObjectStore: same as metadata.name in database-backup.yaml
+      - op: replace
+        path: /spec/plugins/0/parameters/barmanObjectName
+        value: rhbk-db-backup-CHANGEME_INSTANCE
+      # Name of the database
+      - op: replace
+        path: /spec/bootstrap/initdb/database
+        value: CHANGEME_DBNAME
+      # User of the database: same as the user in the Vault entry
+      - op: replace
+        path: /spec/bootstrap/initdb/owner
+        value: CHANGEME_DBUSER
+      # Block StorageClass: data, then WAL
+      - op: replace
+        path: /spec/storage/storageClass
+        value: CHANGEME_BLOCK_STORAGECLASS
+      - op: replace
+        path: /spec/walStorage/storageClass
+        value: CHANGEME_BLOCK_STORAGECLASS

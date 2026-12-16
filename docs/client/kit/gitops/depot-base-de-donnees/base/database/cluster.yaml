@@ -1,3 +1,5 @@
+# COMMON to all the instances: do NOT edit the CHANGEME values here, each overlay replaces them
+# (patch in overlays/<instance>/kustomization.yaml).
 # PostgreSQL in high availability (CloudNativePG operator, installed from the repository of the operators).
 # 1 primary + 2 standbys, one per node. Services created by the operator:
 #   rhbk-db-rw (primary, the one Keycloak uses), rhbk-db-ro (standbys), rhbk-db-r (all).
@@ -52,7 +54,7 @@ spec:
       enabled: true
       isWALArchiver: true
       parameters:
-        barmanObjectName: rhbk-db-backup
+        barmanObjectName: CHANGEME_OBJECTSTORE
         serverName: rhbk-db
   # Two instances never share a node.
   affinity:

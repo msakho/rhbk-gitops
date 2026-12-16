@@ -9,8 +9,11 @@ La base PostgreSQL est un **service à part**, indépendant de Keycloak :
 - les deux ne sont reliés que par **l'adresse de la base** (`rhbk-db-rw.<namespace de la base>.svc`)
   et par **le compte**, lu dans la même entrée Vault.
 
-On peut ainsi créer, sauvegarder et faire évoluer la base sans toucher à Keycloak. Une autre base
-pourra être créée plus tard de la même façon, sans dépendre d'un ExternalSecret existant.
+On peut ainsi créer, sauvegarder et faire évoluer la base sans toucher à Keycloak.
+
+**Plusieurs instances** pourront être créées de la même façon. La description de la base est commune ;
+chaque instance a son dossier de valeurs (overlay), son namespace, son entrée Vault, son emplacement de
+sauvegarde S3 et son Application ArgoCD.
 
 ## Trois comptes, trois usages
 

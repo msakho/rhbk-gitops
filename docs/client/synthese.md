@@ -107,7 +107,11 @@ l'exécution, dans la ressource Keycloak (section 8.3).
 
 **La base est un service à part.** Elle a son propre namespace, son propre dossier Git et sa propre
 Application ArgoCD. Keycloak a les siens. On crée et on fait évoluer la base sans toucher à
-Keycloak, et une autre base pourra être créée plus tard de la même façon.
+Keycloak.
+
+**Plusieurs instances sont prévues.** La description de la base est commune ; chaque instance ajoute
+son propre dossier de valeurs, son namespace, son compte dans Vault, son emplacement de sauvegarde S3
+et son Application ArgoCD (section 6.8). L'opérateur et le plugin de sauvegarde sont partagés.
 
 **Chaque usage a son compte :**
 

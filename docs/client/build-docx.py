@@ -6,7 +6,8 @@
 
 Section 1 of the template (Document Information) is kept. Section 2 is docs/client/synthese.md.
 Sections 3 to 13 are docs/client/procedure.md: the procedure of docs/base-ha.md (the guide of the
-POC, with manual commands), written for GitOps. "{client}" is replaced by --client.
+POC, with manual commands), written for GitOps. "{client}" and "{instance}" are replaced by --client
+and --instance.
 Only the Markdown used by these two files is supported: headings, paragraphs, lists, tables, code
 blocks, quotes, **bold**, `code` and [links](url).
 The template is not modified. Word updates the table of contents when the document is opened.
@@ -23,6 +24,7 @@ W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 ap = argparse.ArgumentParser()
 ap.add_argument("template"); ap.add_argument("output")
 ap.add_argument("--client", default="XXX")
+ap.add_argument("--instance", default="<instance>", help="short name of the database instance, as in the archive")
 ap.add_argument("--author", default="Red Hat Consulting", help="lines separated by |")
 ap.add_argument("--history", action="append", default=[],
                 help="row of the versions table after V1.0: 'VERSION|DATE|COMMENT' (repeat, oldest first)")
@@ -33,8 +35,8 @@ args = ap.parse_args()
 
 # ---------------------------------------------------------------- Markdown sources
 def procedure_for_client(md):
-    """The procedure (sections 3 to 13), with the name of the client."""
-    return md.replace("{client}", args.client)
+    """The procedure (sections 3 to 13), with the names of the client and of the instance."""
+    return md.replace("{client}", args.client).replace("{instance}", args.instance)
 
 # ---------------------------------------------------------------- inline formatting
 rels = []  # external hyperlinks: (rId, url)
@@ -87,10 +89,10 @@ def inline(text, bold=False, color=None, size=None):
     return "".join(out)
 
 # ---------------------------------------------------------------- blocks
-nums = []  # numbering instances: (numId, abstractId)
+nums = []  # numbering instances: (numId, abstractId, first number)
 BULLET_ABS, DECIMAL_ABS = 9001, 9002
-def new_num(kind):
-    nid = 9100 + len(nums); nums.append((nid, BULLET_ABS if kind == "ul" else DECIMAL_ABS)); return nid
+def new_num(kind, start=1):
+    nid = 9100 + len(nums); nums.append((nid, BULLET_ABS if kind == "ul" else DECIMAL_ABS, start)); return nid
 
 def para(content, style=None, extra=""):
     ppr = (f'<w:pStyle w:val="{style}"/>' if style else "") + extra
@@ -183,7 +185,7 @@ def convert(md):
             out.append(quote(" ".join(buf))); continue
         m = re.match(r"^(\s*)(- |\d+\. )(.*)", l)
         if m:
-            kind = "ul" if m.group(2) == "- " else "ol"; nid = new_num(kind)
+            kind = "ul" if m.group(2) == "- " else "ol"; nid = new_num(kind, 1 if kind == "ul" else int(m.group(2)[:-2]))  # a list goes on after a code block
             while i < len(lines):
                 m = re.match(r"^(\s*)(- |\d+\. )(.*)", lines[i])
                 if not m or len(m.group(1)) > 0:
@@ -285,8 +287,12 @@ doc = doc.replace(">11/10/2026<", f">{esc(args.v1_date or args.date)}<", 1)
 if args.history:
     i = doc.index(">Comments<"); t_end = doc.index("</w:tbl>", i)
     rows = list(re.finditer(r"<w:tr[ >].*?</w:tr>", doc[i:t_end], flags=re.S))  # rows[0]: V1.0
-    if len(args.history) > len(rows) - 1:
-        sys.exit(f"the versions table of the template has {len(rows) - 1} empty rows")
+    missing = len(args.history) - (len(rows) - 1)
+    if missing > 0:  # more versions than empty rows in the template: copies of the last one
+        empty = re.sub(r' w14:(?:paraId|textId)="[^"]*"', "", rows[-1].group(0))
+        doc = doc[:i + rows[-1].end()] + empty * missing + doc[i + rows[-1].end():]
+        t_end = doc.index("</w:tbl>", i)
+        rows = list(re.finditer(r"<w:tr[ >].*?</w:tr>", doc[i:t_end], flags=re.S))
     for k in range(len(args.history), 0, -1):  # from the last row, so that offsets stay valid
         row = rows[k].group(0)
         for val in (args.history[k - 1].split("|", 2) + ["", ""])[:3]:
@@ -325,8 +331,8 @@ m = re.search(r"<w:num\b(?!bering)", n)
 first_num = m.start() if m else n.index("</w:numbering>")
 n = n[:first_num] + abstract(BULLET_ABS, "bullet", "\uf0b7") + abstract(DECIMAL_ABS, "decimal", "") + n[first_num:]
 n = n.replace("</w:numbering>", "".join(
-    f'<w:num w:numId="{nid}"><w:abstractNumId w:val="{aid}"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>'
-    for nid, aid in nums) + "</w:numbering>")
+    f'<w:num w:numId="{nid}"><w:abstractNumId w:val="{aid}"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="{start}"/></w:lvlOverride></w:num>'
+    for nid, aid, start in nums) + "</w:numbering>")
 files["word/numbering.xml"] = n.encode()
 
 # French spelling, and table of contents refreshed when Word opens the document

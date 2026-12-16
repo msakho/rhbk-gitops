@@ -9,7 +9,7 @@ archive). Les numéros de section sont ceux du document.
 |---|---|
 | `tools/ha-db/` | scripts appelés par le document, lancés depuis un poste, depuis le dossier qui contient `tools/` |
 | `gitops/depot-operateurs/` | opérateur CloudNativePG et plugin de sauvegarde, à mettre dans le dépôt Git des opérateurs (sections 4 et 5) |
-| `gitops/depot-base-de-donnees/` | la base, **séparée de Keycloak** : `base/database` et l'overlay de l'environnement, à mettre dans le dépôt (ou le dossier) dédié à la base, avec sa propre Application ArgoCD (section 6) |
+| `gitops/depot-base-de-donnees/` | la base, **séparée de Keycloak** : `base/database`, commun à toutes les instances, et un overlay par instance ; à mettre dans le dépôt (ou le dossier) dédié à la base, avec sa propre Application ArgoCD (section 6) |
 | `gitops/depot-keycloak/` | le branchement de Keycloak sur la nouvelle base, à ajouter à l'overlay de Keycloak le jour de la migration (section 8.3) |
 
 Les noms `depot-operateurs`, `depot-base-de-donnees`, `depot-keycloak` et `CHANGEME_ENV` sont
@@ -35,20 +35,26 @@ Elles commencent toutes par `CHANGEME` :
 grep -rn CHANGEME gitops
 ```
 
+<!-- prefilled -->
+
+Les `CHANGEME` de `depot-base-de-donnees/base/database/cluster.yaml` **restent en place** : chaque
+overlay les remplace par un patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
+
 | Valeur | Fichier | Section |
 |---|---|---|
 | `CHANGEME_OPERATORS_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` (et `path` si besoin) | `depot-operateurs/argocd/applications/*.yaml` | 4, 5, 13 |
 | `CHANGEME_CATALOG` (valeur de `CATALOG` dans `env.sh`) | `depot-operateurs/operators/cnpg/subscription.yaml` | 3.3, 4 |
-| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/` (`kustomization.yaml`, `rolebindings.yaml`) ; `depot-base-de-donnees/overlays/CHANGEME_ENV/kustomization.yaml` ; `depot-base-de-donnees/argocd/rhbk-db.yaml` | 5, 6.6 |
-| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_DB`, `CHANGEME_VAULT_KEY_DB_*` (compte de la base dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_ENV/rhbk-db-app.yaml` ; les **mêmes** valeurs dans `depot-keycloak/overlays/CHANGEME_ENV/keycloak-db-externalsecret.yaml` | 6.1, 8.3 |
-| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_S3`, `CHANGEME_VAULT_KEY_*` (clés du bucket dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` | 6.2 |
-| `CHANGEME_S3_URL`, `CHANGEME_S3_BUCKET` | `depot-base-de-donnees/overlays/CHANGEME_ENV/database-backup.yaml` | 6.3 |
-| `CHANGEME_DBNAME`, `CHANGEME_DBUSER` (nom de la base, utilisateur du compte de la base) | `depot-base-de-donnees/base/database/cluster.yaml` | 6.4 |
-| `CHANGEME_BLOCK_STORAGECLASS` (stockage bloc) | `depot-base-de-donnees/base/database/cluster.yaml` | 6.4 |
-| `CHANGEME_DATABASE_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` | `depot-base-de-donnees/argocd/rhbk-db.yaml` (exemple d'Application) | 6.6, 13 |
+| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/` (`kustomization.yaml`, `rolebindings.yaml`) ; `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/kustomization.yaml` ; `depot-base-de-donnees/argocd/rhbk-db-CHANGEME_INSTANCE.yaml` | 5, 6.6 |
+| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_DB`, `CHANGEME_VAULT_KEY_DB_*` (compte de la base dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/rhbk-db-app.yaml` ; les **mêmes** valeurs dans `depot-keycloak/overlays/CHANGEME_ENV/keycloak-db-externalsecret.yaml` | 6.1, 8.3 |
+| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_S3`, `CHANGEME_VAULT_KEY_*` (clés du bucket dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/s3-credentials-externalsecret.yaml` | 6.2 |
+| `CHANGEME_S3_URL`, `CHANGEME_S3_BUCKET` | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/database-backup.yaml` | 6.3 |
+| `CHANGEME_DBNAME`, `CHANGEME_DBUSER` (nom de la base, utilisateur du compte de la base) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/kustomization.yaml` (patch) | 6.4 |
+| `CHANGEME_BLOCK_STORAGECLASS` (stockage bloc, deux fois) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/kustomization.yaml` (patch) | 6.4 |
+| `CHANGEME_DATABASE_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` | `depot-base-de-donnees/argocd/rhbk-db-CHANGEME_INSTANCE.yaml` (exemple d'Application) | 6.6, 13 |
 | `CHANGEME_DATABASE_NAMESPACE`, `CHANGEME_DBNAME` | `depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` | 8.3 |
-| `CHANGEME_KEYCLOAK_NAMESPACE` | `depot-base-de-donnees/overlays/CHANGEME_ENV/networkpolicy-allow-keycloak.yaml` (si besoin) | 8.3 |
-| `CHANGEME_ENV` (nom du dossier) | les overlays de l'environnement | 6, 8.3 |
+| `CHANGEME_KEYCLOAK_NAMESPACE` | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/networkpolicy-allow-keycloak.yaml` (si besoin) | 8.3 |
+| `CHANGEME_INSTANCE` (nom court de l'instance : minuscules, chiffres, tirets) | nom du dossier de l'overlay de la base, nom de l'ObjectStore et de son Secret, dossier dans le bucket S3, nom de l'Application | 6 |
+| `CHANGEME_ENV` (nom du dossier) | l'overlay de Keycloak | 8.3 |
 
 ## Points d'attention
 
@@ -65,5 +71,9 @@ grep -rn CHANGEME gitops
   Keycloak qu'à la section 8.3, dans un changement préparé à l'avance. Voir
   `kustomization-example.yaml`. Pour un Keycloak déployé pour la première fois, mettre ces valeurs
   directement dans sa ressource Keycloak.
-- **Noms des ressources** : `rhbk-db` et `rhbk-db-backup`, comme dans `env.example.sh`. Les changer
-  dans les fichiers et dans `env.sh` à la fois.
+- **Plusieurs instances** : un namespace, un overlay, une entrée Vault, un dossier S3 et une
+  Application par instance (section 6.8). `base/database` est partagé : le modifier change toutes
+  les instances.
+- **Noms des ressources** : `rhbk-db` est le même dans toutes les instances, chacune dans son
+  namespace. L'ObjectStore et le Secret du bucket portent le nom de l'instance. `env.sh` doit
+  contenir les mêmes noms (`DB`, `STORE`, `S3_SECRET`).

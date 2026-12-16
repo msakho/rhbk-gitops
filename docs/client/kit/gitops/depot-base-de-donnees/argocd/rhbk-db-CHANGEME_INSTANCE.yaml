@@ -3,14 +3,14 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: rhbk-db
+  name: rhbk-db-CHANGEME_INSTANCE
   namespace: openshift-gitops          # namespace of ArgoCD
 spec:
   project: CHANGEME_ARGOCD_PROJECT     # must allow the types of the database (guide, section 13)
   source:
     repoURL: CHANGEME_DATABASE_REPO_URL
     targetRevision: main               # branch
-    path: overlays/CHANGEME_ENV        # folder of the overlay in the repository
+    path: overlays/CHANGEME_INSTANCE            # folder of the overlay in the repository
   destination:
     server: https://kubernetes.default.svc
     namespace: CHANGEME_NAMESPACE

@@ -292,7 +292,8 @@ Le manifeste du plugin est déjà dans l'archive (section 5) : rien à télécha
 ## 4. Installer l'opérateur
 
 Tout passe par Git et ArgoCD. Les fichiers sont fournis dans l'archive, dossier `gitops/` (voir son
-`README.md`). Les valeurs à remplacer commencent par `CHANGEME`. Trois emplacements sont concernés,
+`README.md`). Les valeurs à remplacer commencent par `CHANGEME` ; le namespace de la base et le nom de
+l'instance sont déjà remplis si l'archive a été préparée pour elle. Trois emplacements sont concernés,
 à adapter à l'organisation existante : le **dépôt des opérateurs** (sections 4 et 5), celui de la
 **base** (section 6) et celui de **Keycloak** (section 8.3). Les droits nécessaires dans ArgoCD sont
 décrits en section 13.
@@ -383,12 +384,20 @@ oc delete clusterrolebinding plugin-barman-cloud-binding --ignore-not-found
 
 La base est **séparée de Keycloak** : son propre namespace (`NS`), son propre dossier Git et sa
 propre Application ArgoCD. Keycloak, dans son namespace (`KC_NS`), n'y est relié qu'au moment de la
-section 8.3, par l'adresse de la base et par le compte. Une autre base se crée plus tard de la même
-façon, sans toucher à Keycloak.
+section 8.3, par l'adresse de la base et par le compte. D'autres instances se créent plus tard de la
+même façon (section 6.8).
 
-Les fichiers de cette section sont dans `gitops/depot-base-de-donnees/` : le dossier
-`base/database/`, commun à tous les environnements, et le dossier `overlays/CHANGEME_ENV/`, un par
-environnement. Ils vont dans le dépôt Git choisi pour la base, un dépôt dédié ou un dossier à part
+Les fichiers de cette section sont dans `gitops/depot-base-de-donnees/` :
+
+| Dossier | Contenu |
+|---|---|
+| `base/database/` | la base et sa sauvegarde quotidienne, **communes à toutes les instances** : rien à y remplir |
+| `overlays/{instance}/` | les valeurs d'**une** instance : toutes les valeurs à remplir sont ici |
+
+Les `CHANGEME` de `base/database/cluster.yaml` **restent en place** : l'overlay de chaque instance les
+remplace par un patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
+
+Ces fichiers vont dans le dépôt Git choisi pour la base, un dépôt dédié ou un dossier à part
 d'un dépôt existant, **pas dans l'overlay de Keycloak** : le champ `namespace:` de cet overlay
 placerait la base dans le namespace de Keycloak.
 
@@ -396,8 +405,13 @@ La base actuelle n'est pas touchée avant la section 8, et Keycloak continue de 
 sauvegardes sont activées **dès la création** : les ajouter plus tard redémarre le primaire sans
 bascule (3 min 26 de coupure mesurées pendant le POC).
 
-Les noms des ressources dans les fichiers sont ceux de `env.example.sh` : `rhbk-db` (`DB`) et
-`rhbk-db-backup` (`STORE`, `S3_SECRET`). Les garder dans `env.sh`, ou les changer des deux côtés.
+Les noms des ressources dans les fichiers sont ceux de `env.example.sh` : `rhbk-db` (`DB`), le même
+pour toutes les instances, et `rhbk-db-backup-{instance}` (`STORE`, `S3_SECRET`), propre à
+l'instance. Vérifier que `env.sh` contient bien ces noms :
+
+```bash
+echo "$NS | $DB | $STORE | $S3_SECRET"
+```
 
 ### 6.1 Compte de la base
 
@@ -405,7 +419,7 @@ La base a **son propre compte**, dans sa propre entrée Vault : elle ne dépend 
 existant. Keycloak lira la même entrée, avec son propre ExternalSecret, à la section 8.3.
 
 1. L'équipe Vault crée l'entrée : un utilisateur (`DBUSER` dans `env.sh`) et un mot de passe fort.
-2. Dans `overlays/CHANGEME_ENV/rhbk-db-app.yaml`, renseigner :
+2. Dans `overlays/{instance}/rhbk-db-app.yaml`, renseigner :
 
 | Valeur | Quoi |
 |---|---|
@@ -413,14 +427,16 @@ existant. Keycloak lira la même entrée, avec son propre ExternalSecret, à la 
 | `CHANGEME_VAULT_PATH_DB` | le chemin de l'entrée dans Vault |
 | `CHANGEME_VAULT_KEY_DB_USER`, `CHANGEME_VAULT_KEY_DB_PASSWORD` | les noms des deux clés à ce chemin |
 
-L'ExternalSecret crée le Secret `rhbk-db-app`, au format attendu par CloudNativePG. Aucune valeur
-secrète n'est dans Git. CloudNativePG crée l'utilisateur avec ce mot de passe, propriétaire de la
+Ces valeurs indiquent seulement **où** lire le compte : le mot de passe reste dans Vault, il n'est
+jamais écrit dans ce fichier. L'ExternalSecret crée le Secret `rhbk-db-app`, au format attendu par
+CloudNativePG. CloudNativePG crée l'utilisateur avec ce mot de passe, propriétaire de la
 base.
 
 ### 6.2 Bucket S3 (à adapter en fonction des contraintes {client})
 
-Un bucket dédié à cette base, **hors du cluster**. Ses clés sont rangées dans Vault, par l'équipe
-qui l'administre. Dans `s3-credentials-externalsecret.yaml`, renseigner :
+Un bucket dédié aux sauvegardes des bases, **hors du cluster**, avec un dossier par instance (6.3),
+ou un bucket par instance. Ses clés sont rangées dans Vault, par l'équipe qui l'administre. Dans
+`overlays/{instance}/s3-credentials-externalsecret.yaml`, renseigner :
 
 | Valeur | Quoi |
 |---|---|
@@ -428,14 +444,17 @@ qui l'administre. Dans `s3-credentials-externalsecret.yaml`, renseigner :
 | `CHANGEME_VAULT_PATH_S3` | le chemin des clés dans Vault |
 | `CHANGEME_VAULT_KEY_ACCESS_KEY`, `CHANGEME_VAULT_KEY_SECRET_KEY` | les noms des deux clés à ce chemin |
 
-L'ExternalSecret crée le Secret `rhbk-db-backup`, avec les clés `AWS_ACCESS_KEY_ID` et
+L'ExternalSecret crée le Secret `rhbk-db-backup-{instance}`, avec les clés `AWS_ACCESS_KEY_ID` et
 `AWS_SECRET_ACCESS_KEY`.
 
 ### 6.3 Réglages de sauvegarde
 
-Dans `database-backup.yaml` (ressource ObjectStore), renseigner `CHANGEME_S3_BUCKET` et
-`CHANGEME_S3_URL`. `retentionPolicy` est la durée de conservation des sauvegardes, à faire valider
+Dans `overlays/{instance}/database-backup.yaml` (ressource ObjectStore `rhbk-db-backup-{instance}`),
+renseigner `CHANGEME_S3_BUCKET` et `CHANGEME_S3_URL`. `retentionPolicy` est la durée de conservation des sauvegardes, à faire valider
 (7 jours dans le fichier).
+
+Les sauvegardes vont dans le dossier `{instance}/` du bucket (`destinationPath`). **Deux instances ne
+doivent jamais partager le même chemin** : l'archivage de la seconde serait refusé.
 
 **Si le S3 a un certificat d'une autorité privée** : ajouter à l'overlay un Secret `s3-ca` contenant
 ce certificat d'autorité sous la clé `ca.crt` (il n'est pas secret et peut être dans Git), et
@@ -443,7 +462,8 @@ décommenter le bloc `endpointCA` du fichier.
 
 ### 6.4 La base
 
-Dans `base/database/cluster.yaml`, renseigner :
+La base est décrite dans `base/database/cluster.yaml`, commun à toutes les instances. Ses valeurs se
+renseignent dans le bloc `patches` de `overlays/{instance}/kustomization.yaml` :
 
 | Valeur | Quoi |
 |---|---|
@@ -451,10 +471,20 @@ Dans `base/database/cluster.yaml`, renseigner :
 | `CHANGEME_DBUSER` | l'utilisateur du compte de la base (`DBUSER`), **le même que dans Vault** (6.1) |
 | `CHANGEME_BLOCK_STORAGECLASS` | la StorageClass **bloc** (`SC`), deux fois |
 
-Si ces valeurs changent d'un environnement à l'autre, laisser le fichier dans `base/` et les changer
-par un patch dans chaque overlay.
+Le nom de l'ObjectStore (`barmanObjectName`) y est déjà : `rhbk-db-backup-{instance}`. Il doit rester
+identique au `metadata.name` de `database-backup.yaml`.
 
-Les autres réglages du fichier, commentés :
+Les autres réglages sont dans `cluster.yaml`. Les modifier à cet endroit change **toutes** les
+instances ; pour une seule, ajouter une opération au patch de son overlay. Par exemple, pour la taille
+du volume de données :
+
+```yaml
+      - op: replace
+        path: /spec/storage/size
+        value: 20Gi
+```
+
+Ces réglages :
 
 | Réglage | Effet |
 |---|---|
@@ -474,26 +504,32 @@ dès la création. Rien à renseigner.
 
 ### 6.6 L'overlay et l'Application de la base
 
-`overlays/CHANGEME_ENV/kustomization.yaml` est complet : remplacer `CHANGEME_NAMESPACE` par le
-namespace de la base (`NS`), le même que dans le plugin (section 5), et adapter le chemin
-`../../base/database` si besoin.
+Dans `overlays/{instance}/kustomization.yaml`, le champ `namespace:` est le namespace de la base
+(`NS`), le même que dans le plugin (section 5). Adapter le chemin `../../base/database` si besoin.
 
 L'Application ArgoCD de la base pointe sur ce dossier, avec le namespace de la base comme
-destination et l'option `SkipDryRunOnMissingResource=true`. `argocd/rhbk-db.yaml` en est un
+destination et l'option `SkipDryRunOnMissingResource=true`. `argocd/rhbk-db-{instance}.yaml` en est un
 exemple ; la créer comme les autres Applications. Son projet ArgoCD doit autoriser les types de la
 section 13.
 
 ### 6.7 Pousser et synchroniser
 
-Contrôler le rendu de l'overlay avant de pousser (adapter le chemin). Attendu : `OK`.
+Contrôler le rendu de l'overlay avant de pousser, depuis le dossier qui contient `overlays/`. D'abord,
+il ne doit rester aucune valeur à remplir. Attendu : aucune ligne.
 
 ```bash
-oc kustomize overlays/CHANGEME_ENV | oc apply --server-side --force-conflicts --dry-run=server --field-manager=argocd-controller -f - >/dev/null && echo OK
+oc kustomize overlays/{instance} | grep CHANGEME
+```
+
+Puis la validation par le cluster. Attendu : `OK`.
+
+```bash
+oc kustomize overlays/{instance} | oc apply --server-side --force-conflicts --dry-run=server --field-manager=argocd-controller -f - >/dev/null && echo OK
 ```
 
 Pousser. Avant de synchroniser, les différences de l'Application dans ArgoCD doivent montrer **cinq
-nouvelles ressources** : les ExternalSecrets `rhbk-db-app` et `rhbk-db-backup`, l'ObjectStore
-`rhbk-db-backup`, le Cluster `rhbk-db` et le ScheduledBackup `rhbk-db-daily`.
+nouvelles ressources** : les ExternalSecrets `rhbk-db-app` et `rhbk-db-backup-{instance}`, l'ObjectStore
+`rhbk-db-backup-{instance}`, le Cluster `rhbk-db` et le ScheduledBackup `rhbk-db-daily`.
 
 Synchroniser. ArgoCD crée les ressources dans l'ordre : les deux ExternalSecrets et l'ObjectStore,
 puis la base, puis la sauvegarde quotidienne.
@@ -515,6 +551,28 @@ dans ses conditions :
 ```bash
 oc get externalsecret "$DB-app" -n "$NS" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
 ```
+
+### 6.8 Plus tard : ajouter une autre instance
+
+Chaque instance a son namespace, et n'a rien en commun avec les autres que `base/database`, l'opérateur
+et le plugin.
+
+1. **Plugin** (section 5) : ajouter le nouveau namespace à `WATCH_NAMESPACE`, après une virgule, et un
+   RoleBinding dans `rolebindings.yaml`. Pousser et synchroniser. Sans cela, la nouvelle base ne peut
+   pas être sauvegardée.
+2. **Vault** : une nouvelle entrée pour son compte (6.1).
+3. **Git** : copier `overlays/{instance}/` sous le nom de la nouvelle instance, et y remplacer partout
+   `{instance}` par ce nom (ObjectStore, Secret, dossier S3), ainsi que le namespace, le chemin Vault
+   et les valeurs du patch. Contrôler qu'il ne reste rien de l'ancienne instance. Attendu : aucune
+   ligne.
+
+   ```bash
+   grep -rn "{instance}" overlays/<nouvelle-instance>
+   ```
+
+4. **ArgoCD** : une Application par instance, sur ce nouveau dossier (6.6), puis les sections 6.7 et 7.
+5. **`env.sh`** : en garder un par instance, par exemple `env-<nouvelle-instance>.sh`, avec ses
+   valeurs. Charger celui de l'instance concernée avant toute commande.
 
 ---
 
@@ -820,8 +878,8 @@ sauvegardes, puis on y branche Keycloak. La base se restaure dans le dépôt de 
 branchement se fait dans celui de Keycloak.
 
 1. Ajouter à l'overlay de la base le fichier `cluster-restore.yaml` ci-dessous. Y remplacer `rhbk-dbv2` si
-   besoin (nom de la nouvelle base), la date visée **en UTC**, et les mêmes valeurs `CHANGEME` que
-   dans `cluster.yaml`. Sans la ligne `recoveryTarget`, la base revient au dernier état connu. Elle
+   besoin (nom de la nouvelle base), la date visée **en UTC**, et les `CHANGEME` par les valeurs du
+   patch de `kustomization.yaml`. Ajouter le fichier à ses `resources`. Sans la ligne `recoveryTarget`, la base revient au dernier état connu. Elle
    archive sous un **autre** `serverName` que l'ancienne, pour ne pas écraser ses sauvegardes.
 
 ```yaml
@@ -850,7 +908,7 @@ spec:
       plugin:
         name: barman-cloud.cloudnative-pg.io
         parameters:
-          barmanObjectName: rhbk-db-backup
+          barmanObjectName: rhbk-db-backup-{instance}
           serverName: rhbk-db
   postgresql:
     synchronous:
@@ -865,7 +923,7 @@ spec:
       enabled: true
       isWALArchiver: true
       parameters:
-        barmanObjectName: rhbk-db-backup
+        barmanObjectName: rhbk-db-backup-{instance}
         serverName: rhbk-dbv2
   affinity:
     enablePodAntiAffinity: true
@@ -892,8 +950,21 @@ spec:
 oc wait --for=condition=Ready cluster.postgresql.cnpg.io/rhbk-dbv2 -n "$NS" --timeout=1800s
 ```
 
-3. Contrôler les données. Puis, dans le dépôt de la base, mettre `rhbk-dbv2` comme cluster dans
-   `scheduledbackup.yaml` ; dans celui de Keycloak, mettre `rhbk-dbv2-rw.<namespace de la base>.svc`
+3. Contrôler les données. Puis, dans le dépôt de la base, faire porter la sauvegarde quotidienne sur
+   `rhbk-dbv2`, par un patch de plus dans le `kustomization.yaml` de l'overlay
+   (`scheduledbackup.yaml` est commun à toutes les instances) :
+
+   ```yaml
+     - target:
+         kind: ScheduledBackup
+         name: rhbk-db-daily
+       patch: |-
+         - op: replace
+           path: /spec/cluster/name
+           value: rhbk-dbv2
+   ```
+
+   Dans celui de Keycloak, mettre `rhbk-dbv2-rw.<namespace de la base>.svc`
    comme adresse (`patch-keycloak-db.yaml`) ; pousser et synchroniser les deux Applications.
 4. Dans `env.sh`, mettre `DB=rhbk-dbv2`. Le compte reste le Secret `rhbk-db-app`, utilisé par les
    deux bases.
@@ -920,7 +991,7 @@ oc rollout restart "statefulset/$KC" -n "$KC_NS"
 
 | Quoi | Comment | Effet |
 |---|---|---|
-| PostgreSQL (18.x → 18.y) | changer `imageName` dans `cluster.yaml` | instances une par une, courte bascule |
+| PostgreSQL (18.x → 18.y) | changer `imageName` dans `cluster.yaml` : **toutes les instances** sont concernées. Pour commencer par une seule, la changer par un patch dans son overlay (`/spec/imageName`) | instances une par une, courte bascule |
 | Opérateur | approuver le nouvel InstallPlan (section 4) ; mettre à jour `startingCSV` dans Git | idem |
 | Plugin | nouveau `manifest.yaml` et nouvelles empreintes dans `kustomization.yaml` (section 5) | idem |
 | Cluster déconnecté | copier d'abord les nouvelles images, par empreinte (section 3.3) | — |
@@ -943,7 +1014,9 @@ Attendu : `True`.
 - Retirer l'annotation `Prune=false,Delete=false` du Cluster : ArgoCD pourrait alors supprimer la
   base.
 - Modifier à la main (`oc patch`, `oc edit`) une ressource gérée par ArgoCD : passer par Git.
-- Réutiliser un `serverName` pour une autre base : mélange les sauvegardes.
+- Réutiliser un `serverName` dans le même chemin S3 pour une autre base : mélange les sauvegardes.
+- Remplir les `CHANGEME` de `base/database/cluster.yaml` : ces valeurs sont propres à chaque instance et
+  vont dans son overlay.
 
 ---
 
@@ -964,6 +1037,8 @@ Attendu : `True`.
 | `SSL validation failed … No such file or directory` dans ces logs | le fichier de certificat indiqué n'existe plus dans le pod (ex. `service-ca.crt` après le passage en 1.31) | `endpointCA` dans un Secret, ou un point d'accès S3 au certificat public, puis redémarrer les instances |
 | Après un redémarrage, l'ancien primaire reste non prêt (`waiting for the switchover`, `ArchiveWAL` en erreur) | il doit d'abord archiver ses derniers journaux, avec l'ancienne configuration | corriger l'archivage, puis supprimer ce pod : il est recréé avec ses données |
 | Base bloquée : `unknown namespace for the cache` | namespace absent de `WATCH_NAMESPACE` du plugin | l'ajouter, avec son RoleBinding (section 5) |
+| `ContinuousArchiving` à `False`, `Expected empty archive` dans les logs | le chemin S3 contient déjà les sauvegardes d'une autre base de même `serverName` | un chemin par instance dans `destinationPath` (section 6.3) |
+| Nom contenant `CHANGEME` refusé à la synchronisation | une valeur du patch n'a pas été remplie | `oc kustomize overlays/{instance} \| grep CHANGEME` (section 6.7) |
 | Une instance reste `Pending` | plus de nœud libre (une instance par nœud) | remettre le nœud, ou en ajouter un |
 | Écritures bloquées, lectures possibles | aucun secondaire disponible | rétablir un secondaire |
 | `Peer authentication failed` avec `psql` | pas d'utilisateur précisé | ajouter `-U postgres` |
@@ -993,20 +1068,22 @@ P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.curre
 
 ### Fichiers de l'archive
 
-Les valeurs à remplacer commencent toutes par `CHANGEME` (`grep -rn CHANGEME gitops`). Le
-`README.md` de l'archive les décrit une par une.
+Les valeurs à remplacer commencent toutes par `CHANGEME` (`grep -rn CHANGEME gitops`), sauf
+celles de `base/database/cluster.yaml`, qui restent en place (section 6). Le `README.md` de l'archive
+les décrit une par une.
 
 | Section | Fichiers (dossier `gitops/`) |
 |---|---|
 | 4. Opérateur | `depot-operateurs/operators/cnpg/`, `depot-operateurs/argocd/applications/cnpg-operator.yaml` |
 | 5. Plugin | `depot-operateurs/operators/cnpg-barman-plugin/`, `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` |
-| 6.1 Compte de la base | `depot-base-de-donnees/overlays/CHANGEME_ENV/rhbk-db-app.yaml` |
-| 6.2 Bucket | `depot-base-de-donnees/overlays/CHANGEME_ENV/s3-credentials-externalsecret.yaml` |
-| 6.3 Réglages de sauvegarde | `depot-base-de-donnees/overlays/CHANGEME_ENV/database-backup.yaml` |
-| 6.4, 6.5 Base et sauvegarde quotidienne | `depot-base-de-donnees/base/database/` |
-| 6.6 Overlay et Application de la base | `depot-base-de-donnees/overlays/CHANGEME_ENV/kustomization.yaml`, `depot-base-de-donnees/argocd/rhbk-db.yaml` |
+| 6.1 Compte de la base | `depot-base-de-donnees/overlays/{instance}/rhbk-db-app.yaml` |
+| 6.2 Bucket | `depot-base-de-donnees/overlays/{instance}/s3-credentials-externalsecret.yaml` |
+| 6.3 Réglages de sauvegarde | `depot-base-de-donnees/overlays/{instance}/database-backup.yaml` |
+| 6.4 Valeurs de la base | `depot-base-de-donnees/overlays/{instance}/kustomization.yaml` (bloc `patches`) |
+| 6.4, 6.5 Base et sauvegarde quotidienne, communes | `depot-base-de-donnees/base/database/` (rien à remplir) |
+| 6.6 Overlay et Application de la base | `depot-base-de-donnees/overlays/{instance}/kustomization.yaml`, `depot-base-de-donnees/argocd/rhbk-db-{instance}.yaml` |
 | 8.3 Branchement de Keycloak | `depot-keycloak/overlays/CHANGEME_ENV/` (`keycloak-db-externalsecret.yaml`, `patch-keycloak-db.yaml`, `kustomization-example.yaml`) |
-| 8.3 Réseau, si besoin | `depot-base-de-donnees/overlays/CHANGEME_ENV/networkpolicy-allow-keycloak.yaml` |
+| 8.3 Réseau, si besoin | `depot-base-de-donnees/overlays/{instance}/networkpolicy-allow-keycloak.yaml` |
 
 Les scripts de `tools/ha-db/` se lancent depuis un poste, hors de Git, depuis le dossier qui contient
 `tools/`. Le compte de migration (section 8.1) est le seul objet créé hors de Git, pour la durée de

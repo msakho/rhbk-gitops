@@ -1,10 +1,10 @@
 # Where and how the backups and the WAL are stored (Barman Cloud plugin): S3 OUTSIDE the cluster.
-# Credentials: Secret rhbk-db-backup (keys AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), see
+# Credentials: Secret rhbk-db-backup-CHANGEME_INSTANCE (keys AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY), see
 # s3-credentials-externalsecret.yaml.
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
-  name: rhbk-db-backup
+  name: rhbk-db-backup-CHANGEME_INSTANCE
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
@@ -12,7 +12,8 @@ spec:
   # Backups older than this, and the WAL they need, are deleted (to be validated).
   retentionPolicy: 7d
   configuration:
-    destinationPath: s3://CHANGEME_S3_BUCKET/
+    # One folder per instance: two instances must never share the same path.
+    destinationPath: s3://CHANGEME_S3_BUCKET/CHANGEME_INSTANCE/
     endpointURL: CHANGEME_S3_URL
     # Certificate of the S3 signed by a private authority: Secret with its CA (key ca.crt).
     # endpointCA:
@@ -20,10 +21,10 @@ spec:
     #   key: ca.crt
     s3Credentials:
       accessKeyId:
-        name: rhbk-db-backup
+        name: rhbk-db-backup-CHANGEME_INSTANCE
         key: AWS_ACCESS_KEY_ID
       secretAccessKey:
-        name: rhbk-db-backup
+        name: rhbk-db-backup-CHANGEME_INSTANCE
         key: AWS_SECRET_ACCESS_KEY
     wal:
       compression: gzip
