@@ -1,7 +1,7 @@
 # PostgreSQL en haute disponibilité pour RHBK : scripts et fichiers GitOps
 
-Accompagne le document « deploiement postgresql en HA-Openshift-rhbk » (même version que cette
-archive). Les numéros de section sont ceux du document.
+Accompagne le document « deploiement postgresql en HA-Openshift-rhbk » (même version que ce
+dossier). Les numéros de section sont ceux du document.
 
 ## Contenu
 
@@ -37,14 +37,16 @@ grep -rn CHANGEME gitops
 
 <!-- prefilled -->
 
-Les `CHANGEME` de `depot-base-de-donnees/base/database/cluster.yaml` **restent en place** : chaque
-overlay les remplace par un patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
+Les `CHANGEME` de `depot-base-de-donnees/base/database/cluster.yaml` et de
+`cnpg-barman-plugin/base/kustomization.yaml` **restent en place** : chaque overlay les remplace par un
+patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
 
 | Valeur | Fichier | Section |
 |---|---|---|
 | `CHANGEME_OPERATORS_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` (et `path` si besoin) | `depot-operateurs/argocd/applications/*.yaml` | 4, 5, 13 |
 | `CHANGEME_CATALOG` (valeur de `CATALOG` dans `env.sh`) | `depot-operateurs/operators/cnpg/subscription.yaml` | 3.3, 4 |
-| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/` (`kustomization.yaml`, `rolebindings.yaml`) ; `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/kustomization.yaml` ; `depot-base-de-donnees/argocd/rhbk-db-CHANGEME_INSTANCE.yaml` | 5, 6.6 |
+| `CHANGEME_CLUSTER` (nom du cluster) | nom du dossier `depot-operateurs/operators/cnpg-barman-plugin/overlays/CHANGEME_CLUSTER`, et `path` de `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` | 5 |
+| `CHANGEME_NAMESPACE` (namespace de la base, `NS`) | `depot-operateurs/operators/cnpg-barman-plugin/overlays/CHANGEME_CLUSTER/` (`kustomization.yaml`, `rolebindings.yaml`) ; `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/kustomization.yaml` ; `depot-base-de-donnees/argocd/rhbk-db-CHANGEME_INSTANCE.yaml` | 5, 6.6 |
 | `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_DB`, `CHANGEME_VAULT_KEY_DB_*` (compte de la base dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/rhbk-db-app.yaml` ; les **mêmes** valeurs dans `depot-keycloak/overlays/CHANGEME_ENV/keycloak-db-externalsecret.yaml` | 6.1, 8.3 |
 | `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_S3`, `CHANGEME_VAULT_KEY_*` (clés du bucket dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/s3-credentials-externalsecret.yaml` | 6.2 |
 | `CHANGEME_S3_URL`, `CHANGEME_S3_BUCKET` | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/database-backup.yaml` | 6.3 |
@@ -63,7 +65,8 @@ overlay les remplace par un patch. Ne pas faire de « rechercher-remplacer » su
   Le compte de migration (section 8.1) est un Secret temporaire, créé à la main avant la migration
   et supprimé ensuite : c'est le compte que Keycloak utilise aujourd'hui sur la VM.
 - **Plugin** : `manifest.yaml` est le manifeste officiel v0.16.0, à ne pas modifier. Les
-  correctifs sont dans `kustomization.yaml`. Les images y sont fixées par empreinte, comme dans
+  correctifs sont dans `base/kustomization.yaml`, commun à tous les clusters ; les namespaces des bases
+  sont dans l'overlay de chaque cluster. Les images sont fixées par empreinte, comme dans
   `images.txt`.
 - **Opérateur** : version 1.30.2 (`startingCSV`, celle des images de `images.txt`), mises à jour en
   approbation `Manual`. L'installation doit être approuvée une fois (section 4).

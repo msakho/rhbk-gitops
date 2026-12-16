@@ -69,7 +69,7 @@ namespace de Keycloak et jointe seulement par le réseau.
 | Risque | Conséquence | Mesure |
 |---|---|---|
 | Pas de support éditeur sur la base | En cas d'incident, l'équipe d'exploitation est seule | Former l'équipe aux sections 10 à 12 ; faire les tests de la section 10 avant la production ; garder l'option d'un support payant |
-| Droits du plugin de sauvegarde (communautaire) | Son manifeste officiel lui permet de lire et créer des Secrets, des Roles et des RoleBindings dans **tous** les namespaces du cluster | Droits limités au namespace de la base (section 5, testé) ; l'opérateur garde des droits sur les Secrets de tout le cluster : validation par l'équipe sécurité |
+| Droits du plugin de sauvegarde (communautaire) | Son manifeste officiel lui permet de lire et créer des Secrets, des Roles et des RoleBindings dans **tous** les namespaces du cluster | Droits limités aux namespaces des bases (section 5, testé) ; l'opérateur garde des droits sur les Secrets de tout le cluster : validation par l'équipe sécurité |
 | Mise à jour de l'opérateur | Pendant le POC, une mise à jour automatique (1.30.2 vers 1.31.0) a arrêté les sauvegardes sans alerte | Approbation `Manual` des mises à jour ; après chacune, vérifier l'archivage et refaire une sauvegarde (section 11) |
 | Image PostgreSQL communautaire (Debian) | Les correctifs de sécurité dépendent du projet | Suivre les nouvelles images, les copier dans Quay, mettre à jour (section 11) |
 | Cluster sans accès à Internet | Une image copiée sans son empreinte n'est pas trouvée | Copier les images comme à la section 3.3 ; le parcours complet en mode déconnecté n'a pas été testé |
@@ -111,7 +111,11 @@ Keycloak.
 
 **Plusieurs instances sont prévues.** La description de la base est commune ; chaque instance ajoute
 son propre dossier de valeurs, son namespace, son compte dans Vault, son emplacement de sauvegarde S3
-et son Application ArgoCD (section 6.8). L'opérateur et le plugin de sauvegarde sont partagés.
+et son Application ArgoCD (section 6.8). L'opérateur et le plugin de sauvegarde sont
+partagés par les instances d'un cluster.
+
+**Les mêmes fichiers servent à plusieurs clusters.** Le plugin a une partie commune et un petit dossier
+par cluster, avec la liste des namespaces de ses bases (section 5).
 
 **Chaque usage a son compte :**
 

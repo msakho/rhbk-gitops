@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Builds the archive given to the client with the document: scripts of tools/ha-db (without env.sh)
+# Builds the folder given to the client with the document: scripts of tools/ha-db (without env.sh)
 # and the GitOps files of docs/client/kit, plus the official manifest of the backup plugin.
-#   docs/client/build-kit.sh OUTPUT.zip [INSTANCE NAMESPACE]
+#   docs/client/build-kit.sh OUTPUT [INSTANCE NAMESPACE]
+# OUTPUT: a new folder (never overwritten: it may hold values already filled in), or a .zip file.
 # With INSTANCE (short name of the database instance) and NAMESPACE (the one of the database), the
 # GitOps files and env.example.sh are already filled with them.
 set -euo pipefail
-OUT=$(cd "$(dirname "${1:?usage: $0 OUTPUT.zip [INSTANCE NAMESPACE]}")" && pwd)/$(basename "$1")
+OUT=$(cd "$(dirname "${1:?usage: $0 OUTPUT [INSTANCE NAMESPACE]}")" && pwd)/$(basename "$1")
+[[ $OUT == *.zip || ! -e $OUT ]] || { echo "$OUT already exists" >&2; exit 1; }
 INSTANCE=${2:-}; NAMESPACE=${3:-}
 [ -z "$INSTANCE" ] || : "${NAMESPACE:?give the namespace of the database too}"
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
@@ -27,7 +29,7 @@ grep -q '^export STORE=rhbk-db-backup-CHANGEME_INSTANCE' "$A/tools/ha-db/env.exa
 rm -f "$A"/tools/ha-db/*.bak
 if grep -rn 'base-ha.md' "$A/tools"; then echo "references to docs/base-ha.md left in the scripts" >&2; exit 1; fi
 cp -R "$HERE/kit/." "$A/"
-P=$A/gitops/depot-operateurs/operators/cnpg-barman-plugin/manifest.yaml
+P=$A/gitops/depot-operateurs/operators/cnpg-barman-plugin/base/manifest.yaml
 curl -fsSL -o "$P" "$MANIFEST_URL"
 [ "$(shasum -a 256 "$P" | cut -d' ' -f1)" = "$MANIFEST_SHA" ] || { echo "manifest.yaml: unexpected checksum" >&2; exit 1; }
 if [ -n "$INSTANCE" ]; then
@@ -40,11 +42,11 @@ if [ -n "$INSTANCE" ]; then
   sed -i.bak -E "s#^export NS=rhbk-db +#export NS=$NAMESPACE   #" "$A/tools/ha-db/env.example.sh"
   # README: the paths only; the table of the values keeps the names.
   sed -i.bak -e "s#overlays/CHANGEME_INSTANCE#overlays/$INSTANCE#g" -e "s#rhbk-db-CHANGEME_INSTANCE#rhbk-db-$INSTANCE#g" \
-    -e "s#^<!-- prefilled -->#**Déjà remplis dans cette archive** : \`CHANGEME_INSTANCE\` = \`$INSTANCE\`, \`CHANGEME_NAMESPACE\` et \`CHANGEME_DATABASE_NAMESPACE\` = \`$NAMESPACE\`.#" "$A/README.md"
+    -e "s#^<!-- prefilled -->#**Déjà remplis dans ce dossier** : \`CHANGEME_INSTANCE\` = \`$INSTANCE\`, \`CHANGEME_NAMESPACE\` et \`CHANGEME_DATABASE_NAMESPACE\` = \`$NAMESPACE\`.#" "$A/README.md"
   find "$A" -name '*.bak' -delete
 else
   sed -i.bak '/^<!-- prefilled -->/,+1d' "$A/README.md"; rm -f "$A/README.md.bak"
 fi
 find "$A" -name .DS_Store -delete
-rm -f "$OUT"; (cd "$T" && zip -qrX "$OUT" rhbk-ha-db)
-echo "$OUT: $(unzip -Z1 "$OUT" | grep -vc '/$') files"
+if [[ $OUT == *.zip ]]; then rm -f "$OUT"; (cd "$T" && zip -qrX "$OUT" rhbk-ha-db); else cp -R "$A" "$OUT"; fi
+echo "$OUT: $(find "$A" -type f | wc -l | tr -d ' ') files"

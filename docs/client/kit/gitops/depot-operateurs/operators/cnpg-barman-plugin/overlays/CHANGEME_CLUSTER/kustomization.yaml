@@ -1,0 +1,24 @@
+# Barman Cloud plugin on one cluster: the namespaces of its databases.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  # Rights of the plugin: one RoleBinding per namespace listed below.
+  - rolebindings.yaml
+patches:
+  # Namespaces of the databases, separated by commas without spaces. Each one needs its RoleBinding
+  # in rolebindings.yaml.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: barman-cloud
+        namespace: cnpg-system
+      spec:
+        template:
+          spec:
+            containers:
+              - name: barman-cloud
+                env:
+                  - name: WATCH_NAMESPACE
+                    value: CHANGEME_NAMESPACE

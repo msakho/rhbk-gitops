@@ -9,7 +9,7 @@ spec:
   source:
     repoURL: CHANGEME_OPERATORS_REPO_URL
     targetRevision: main               # branch
-    path: operators/cnpg-barman-plugin                 # folder of these files in the repository
+    path: operators/cnpg-barman-plugin/overlays/CHANGEME_CLUSTER   # overlay of this cluster
   destination:
     server: https://kubernetes.default.svc
     namespace: cnpg-system

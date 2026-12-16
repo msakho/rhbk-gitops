@@ -1,3 +1,5 @@
+# COMMON to all the clusters: nothing to fill in here. The namespaces of the databases are in
+# overlays/<cluster>/ (kustomization.yaml and rolebindings.yaml).
 # Barman Cloud plugin of CloudNativePG v0.16.0: backups and WAL archiving to S3.
 # manifest.yaml: official manifest of the release, copied here (cluster without Internet access).
 # Must be in the namespace of the CloudNativePG operator. Needs cert-manager.
@@ -5,8 +7,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - manifest.yaml
-  # Rights of the plugin limited to the namespaces of the databases (see the last two patches).
-  - rolebindings.yaml
 patches:
   # OpenShift assigns the UID itself (SCC restricted-v2): no fixed UID.
   - target:
@@ -27,8 +27,7 @@ patches:
         path: /stringData
         value:
           SIDECAR_IMAGE: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
-  # Only the namespaces of the databases are handled (comma-separated list). Keep in step with
-  # rolebindings.yaml: a namespace listed here without its RoleBinding cannot be backed up.
+  # Only the namespaces of the databases are handled: the overlay replaces this value.
   - target:
       kind: Deployment
       name: barman-cloud
@@ -37,9 +36,9 @@ patches:
         path: /spec/template/spec/containers/0/env/-
         value:
           name: WATCH_NAMESPACE
-          value: CHANGEME_NAMESPACE
+          value: CHANGEME_WATCH_NAMESPACE
   # The official manifest grants its rights (Secrets, Roles, RoleBindings) in EVERY namespace of
-  # the cluster: replaced by the RoleBindings of rolebindings.yaml.
+  # the cluster: replaced by the RoleBindings of the overlay.
   - patch: |-
       $patch: delete
       apiVersion: rbac.authorization.k8s.io/v1

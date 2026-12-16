@@ -71,7 +71,7 @@ téléchargements vers Quay.
 #### Les images
 
 Toutes existent en amd64 et arm64. Les empreintes (`sha256`) sont figées : ce sont celles du POC,
-et celles des fichiers de l'archive.
+et celles des fichiers du dossier fourni.
 
 | # | Image à récupérer | Version | Chemin dans Quay (après `$REG/`) | Rôle |
 |---|---|---|---|---|
@@ -285,15 +285,15 @@ oc delete pod test-image -n "$NS"
 
 Le CatalogSource et l'ImageDigestMirrorSet sont des réglages du cluster : s'ils sont gérés en
 GitOps par l'équipe de la plateforme, les ajouter à son dépôt plutôt que de les créer avec `oc apply`.
-Le manifeste du plugin est déjà dans l'archive (section 5) : rien à télécharger.
+Le manifeste du plugin est déjà dans le dossier fourni (section 5) : rien à télécharger.
 
 ---
 
 ## 4. Installer l'opérateur
 
-Tout passe par Git et ArgoCD. Les fichiers sont fournis dans l'archive, dossier `gitops/` (voir son
+Tout passe par Git et ArgoCD. Les fichiers sont fournis dans le dossier fourni, dossier `gitops/` (voir son
 `README.md`). Les valeurs à remplacer commencent par `CHANGEME` ; le namespace de la base et le nom de
-l'instance sont déjà remplis si l'archive a été préparée pour elle. Trois emplacements sont concernés,
+l'instance sont déjà remplis si le dossier a été préparé pour elle. Trois emplacements sont concernés,
 à adapter à l'organisation existante : le **dépôt des opérateurs** (sections 4 et 5), celui de la
 **base** (section 6) et celui de **Keycloak** (section 8.3). Les droits nécessaires dans ArgoCD sont
 décrits en section 13.
@@ -337,25 +337,37 @@ Attendu : `cloudnative-pg.v1.30.2` en `Succeeded` et le pod `cnpg-controller-man
 
 ## 5. Installer le plugin de sauvegarde
 
-1. Copier `gitops/depot-operateurs/operators/cnpg-barman-plugin/` dans le dépôt des opérateurs,
-   et remplacer `CHANGEME_NAMESPACE` par le namespace de la base (`NS`) dans `kustomization.yaml`
-   et `rolebindings.yaml`.
-2. Copier `gitops/depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml`, et le renseigner
-   comme celui de l'opérateur.
-3. Pousser, puis synchroniser l'Application `cnpg-barman-plugin`, **après** `cnpg-operator`.
+1. Copier `gitops/depot-operateurs/operators/cnpg-barman-plugin/` dans le dépôt des opérateurs.
+2. Renommer `overlays/CHANGEME_CLUSTER/` avec le nom du cluster. Dans ses deux fichiers,
+   `kustomization.yaml` (`WATCH_NAMESPACE`) et `rolebindings.yaml`, le namespace doit être celui de
+   la base (`NS`), qui doit déjà exister sur le cluster.
+3. Copier `gitops/depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml`, et le renseigner
+   comme celui de l'opérateur. `path` désigne l'**overlay du cluster**.
+4. Pousser, puis synchroniser l'Application `cnpg-barman-plugin`, **après** `cnpg-operator`.
 
-Le dossier contient le manifeste officiel du plugin (`manifest.yaml`, version 0.16.0), à ne pas
-modifier, et les correctifs appliqués par `kustomization.yaml` :
+| Dossier | Contenu |
+|---|---|
+| `base/` | le plugin, **identique pour tous les clusters** : rien à y remplir |
+| `overlays/<cluster>/` | les namespaces des bases de **ce** cluster |
+
+Un autre cluster reprend les mêmes fichiers : copier l'overlay sous son nom, y mettre ses namespaces,
+et faire pointer son Application dessus.
+
+Le plugin lui-même s'exécute dans `cnpg-system`, à côté de l'opérateur, et non dans le namespace de la
+base. `base/` contient son manifeste officiel (`manifest.yaml`, version 0.16.0), à ne pas modifier, et
+les correctifs :
 
 | Correctif | Pourquoi |
 |---|---|
 | Retrait de l'UID fixe | refusé par OpenShift, qui attribue l'UID lui-même |
 | Images désignées par leur empreinte | le miroir d'OpenShift ne redirige vers Quay que les images désignées ainsi |
-| `WATCH_NAMESPACE` et `rolebindings.yaml` | **droits limités au namespace de la base** |
+| `WATCH_NAMESPACE` et `rolebindings.yaml` (valeurs dans l'overlay) | **droits limités aux namespaces des bases** |
 | Suppression de la ClusterRoleBinding `plugin-barman-cloud-binding` | le manifeste officiel donne au plugin des droits sur les Secrets, Roles et RoleBindings de **tous** les namespaces du cluster |
 
-Plusieurs bases dans des namespaces différents : les lister dans `WATCH_NAMESPACE`, séparés par
-des virgules, et ajouter un RoleBinding par namespace dans `rolebindings.yaml`. Un namespace absent
+Plusieurs bases dans des namespaces différents : dans l'overlay du cluster, les lister dans
+`WATCH_NAMESPACE`, séparés par des virgules sans espace, et ajouter un RoleBinding par namespace dans
+`rolebindings.yaml`. Ne pas supprimer `WATCH_NAMESPACE` : le plugin surveillerait tous les namespaces et
+aurait besoin de droits sur les Secrets de tout le cluster. Un namespace absent
 de l'un ou de l'autre ne peut pas être sauvegardé.
 
 Vérifier :
@@ -505,7 +517,8 @@ dès la création. Rien à renseigner.
 ### 6.6 L'overlay et l'Application de la base
 
 Dans `overlays/{instance}/kustomization.yaml`, le champ `namespace:` est le namespace de la base
-(`NS`), le même que dans le plugin (section 5). Adapter le chemin `../../base/database` si besoin.
+(`NS`). C'est aussi celui que le plugin est autorisé à gérer (`WATCH_NAMESPACE`, section 5) ; le plugin,
+lui, reste dans `cnpg-system`. Adapter le chemin `../../base/database` si besoin.
 
 L'Application ArgoCD de la base pointe sur ce dossier, avec le namespace de la base comme
 destination et l'option `SkipDryRunOnMissingResource=true`. `argocd/rhbk-db-{instance}.yaml` en est un
@@ -557,8 +570,8 @@ oc get externalsecret "$DB-app" -n "$NS" -o jsonpath='{range .status.conditions[
 Chaque instance a son namespace, et n'a rien en commun avec les autres que `base/database`, l'opérateur
 et le plugin.
 
-1. **Plugin** (section 5) : ajouter le nouveau namespace à `WATCH_NAMESPACE`, après une virgule, et un
-   RoleBinding dans `rolebindings.yaml`. Pousser et synchroniser. Sans cela, la nouvelle base ne peut
+1. **Plugin** (section 5) : créer le nouveau namespace. Puis, dans l'overlay du cluster, l'ajouter à
+   `WATCH_NAMESPACE`, après une virgule, avec un RoleBinding dans `rolebindings.yaml`. Pousser et synchroniser. Sans cela, la nouvelle base ne peut
    pas être sauvegardée.
 2. **Vault** : une nouvelle entrée pour son compte (6.1).
 3. **Git** : copier `overlays/{instance}/` sous le nom de la nouvelle instance, et y remplacer partout
@@ -993,7 +1006,7 @@ oc rollout restart "statefulset/$KC" -n "$KC_NS"
 |---|---|---|
 | PostgreSQL (18.x → 18.y) | changer `imageName` dans `cluster.yaml` : **toutes les instances** sont concernées. Pour commencer par une seule, la changer par un patch dans son overlay (`/spec/imageName`) | instances une par une, courte bascule |
 | Opérateur | approuver le nouvel InstallPlan (section 4) ; mettre à jour `startingCSV` dans Git | idem |
-| Plugin | nouveau `manifest.yaml` et nouvelles empreintes dans `kustomization.yaml` (section 5) | idem |
+| Plugin | nouveau `manifest.yaml` et nouvelles empreintes dans `base/kustomization.yaml` (section 5) : concerne tous les clusters | idem |
 | Cluster déconnecté | copier d'abord les nouvelles images, par empreinte (section 3.3) | — |
 | PostgreSQL version majeure | procédure dédiée de CloudNativePG, à tester avant | coupure |
 
@@ -1066,16 +1079,16 @@ P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.curre
 
 ## 13. Annexe : fichiers fournis et réglages d'ArgoCD
 
-### Fichiers de l'archive
+### Fichiers du dossier fourni
 
 Les valeurs à remplacer commencent toutes par `CHANGEME` (`grep -rn CHANGEME gitops`), sauf
-celles de `base/database/cluster.yaml`, qui restent en place (section 6). Le `README.md` de l'archive
+celles de `base/database/cluster.yaml` et de la base du plugin, qui restent en place (section 6). Le `README.md` du dossier fourni
 les décrit une par une.
 
 | Section | Fichiers (dossier `gitops/`) |
 |---|---|
 | 4. Opérateur | `depot-operateurs/operators/cnpg/`, `depot-operateurs/argocd/applications/cnpg-operator.yaml` |
-| 5. Plugin | `depot-operateurs/operators/cnpg-barman-plugin/`, `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` |
+| 5. Plugin | `depot-operateurs/operators/cnpg-barman-plugin/` (`base/` et `overlays/CHANGEME_CLUSTER/`), `depot-operateurs/argocd/applications/cnpg-barman-plugin.yaml` |
 | 6.1 Compte de la base | `depot-base-de-donnees/overlays/{instance}/rhbk-db-app.yaml` |
 | 6.2 Bucket | `depot-base-de-donnees/overlays/{instance}/s3-credentials-externalsecret.yaml` |
 | 6.3 Réglages de sauvegarde | `depot-base-de-donnees/overlays/{instance}/database-backup.yaml` |
@@ -1104,7 +1117,7 @@ autoriser :
 
 | Quoi | Valeurs |
 |---|---|
-| Namespaces de destination | `cnpg-system` et le namespace de la base (`NS`, pour le RoleBinding du plugin) |
+| Namespaces de destination | `cnpg-system` et le namespace de la base (`NS`, pour le RoleBinding du plugin), un par instance |
 | Ressources à l'échelle du cluster | `Namespace`, `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding` |
 | Ressources des namespaces | celles d'OLM (`OperatorGroup`, `Subscription`), de cert-manager (`Issuer`, `Certificate`), ainsi que `Deployment`, `Service`, `ServiceAccount`, `Secret`, `Role`, `RoleBinding` |
 
