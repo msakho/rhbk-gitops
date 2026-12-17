@@ -513,13 +513,14 @@ Ces réglages :
 
 | Réglage | Effet |
 |---|---|
-| `instances: 3` | 1 primaire et 2 secondaires |
+| `instances: 3` | 1 primaire et 2 secondaires (leur rôle : section 11, « Les 3 pods et leurs Services ») |
 | `podAntiAffinityType: required` | jamais deux instances sur le même nœud. Sur plusieurs zones, remplacer `topologyKey` par `topology.kubernetes.io/zone` (il faut alors 3 zones) |
 | `synchronous` | une écriture n'est confirmée qu'une fois présente sur le primaire **et** sur au moins un secondaire |
 | `smartShutdownTimeout: 10` | Keycloak garde ses connexions ouvertes : inutile d'attendre les 180 s par défaut à l'arrêt d'une instance |
 | `localeProvider: builtin` | langue intégrée à PostgreSQL, indépendante du système de l'image, gère les accents |
 | `imageName` | PostgreSQL 18.7, par empreinte (identique à `PGIMAGE`) |
-| `storage`, `walStorage`, `resources` | 5 Go de données, 2 Go de journaux, 1 Go de mémoire : **à ajuster au volume réel de la base** |
+| `storage`, `walStorage` | 5 Go de données, 2 Go de journaux : **à ajuster au volume réel de la base** |
+| `resources` | processeur et mémoire de chaque pod : valeurs et modification en section 11, « Processeur et mémoire » |
 | `Prune=false,Delete=false` | ArgoCD ne supprime jamais la base, même si le fichier ou l'Application est retiré |
 
 ### 6.5 Sauvegarde quotidienne
@@ -914,6 +915,220 @@ oc get objectstore "$STORE" -n "$NS" -o jsonpath='{.status.serverRecoveryWindow}
 
 La seconde donne la date la plus ancienne restaurable et la dernière sauvegarde réussie.
 
+### Les 3 pods et leurs Services
+
+Chaque pod est une instance PostgreSQL complète, avec **sa propre copie de toutes les données**, sur
+son propre volume et son propre nœud :
+
+| Pod | Rôle |
+|---|---|
+| 1 **primaire** | le seul qui accepte les écritures. Keycloak y est connecté |
+| 2 **secondaires** (*standby*, *replica*) | reçoivent en continu les écritures du primaire. Ils acceptent les lectures et refusent les écritures |
+
+Une écriture est confirmée quand elle est sur le primaire **et** sur au moins un secondaire. Si le
+primaire est perdu, l'opérateur promeut un secondaire : **aucune écriture confirmée n'est perdue**.
+
+Les rôles ne sont pas attachés à un nom de pod : après une bascule, `$DB-1` peut être secondaire.
+Pour voir qui est quoi (colonne `INSTANCEROLE`) :
+
+```bash
+oc get pods -n "$NS" -l "cnpg.io/cluster=$DB" -L cnpg.io/instanceRole
+```
+
+Il ne faut donc jamais se connecter à un pod par son nom ou son adresse, mais à un **Service**, que
+l'opérateur met à jour à chaque bascule :
+
+| Service | Instances derrière | Pour qui |
+|---|---|---|
+| `rhbk-db-rw` | le primaire | **Keycloak** |
+| `rhbk-db-ro` | les secondaires | **consultation, outils des DBA** |
+| `rhbk-db-r` | toutes, primaire compris | lecture qui doit continuer même sans secondaire. Les écritures n'y sont pas bloquées si la connexion tombe sur le primaire |
+
+Dans le cluster, leur adresse est `<service>.<namespace de la base>.svc`, port 5432.
+
+### Processeur et mémoire
+
+Valeurs fournies, dans `base/database/cluster.yaml`. Elles s'appliquent à **chacun** des 3 pods :
+
+| | `requests` (réservé) | `limits` (maximum) | Réservé pour les 3 pods |
+|---|---|---|---|
+| Processeur | `250m` | `1` | 0,75 CPU |
+| Mémoire | `1Gi` | `1Gi` | 3 Gi |
+
+C'est un point de départ. Comparer avec la consommation réelle, Keycloak branché et en charge :
+
+```bash
+oc adm top pods -n "$NS" --containers
+```
+
+Pour changer ces valeurs **sur une instance**, ajouter à la fin du patch de
+`overlays/{instance}/kustomization.yaml` (exemple, avec les mêmes espaces) :
+
+```yaml
+      - op: replace
+        path: /spec/resources
+        value:
+          requests:
+            cpu: 500m
+            memory: 2Gi
+          limits:
+            cpu: "2"
+            memory: 2Gi
+```
+
+Pour **toutes** les instances, changer `resources` dans `base/database/cluster.yaml`.
+
+- **Les pods redémarrent un par un**, avec une courte bascule : le faire avant de brancher Keycloak,
+  ou à une heure creuse.
+- Garder la même mémoire dans `requests` et `limits` : le pod est ainsi sûr d'avoir la mémoire
+  prévue.
+- `shared_buffers` (256 Mo), le cache de PostgreSQL, ne suit pas la mémoire du pod : l'usage est de le
+  fixer à environ un quart de celle-ci, dans `postgresql.parameters`.
+- Le conteneur de sauvegarde (`plugin-barman-cloud`), présent dans chaque pod, n'a pas de limites. Si
+  un quota du namespace en exige, les ajouter dans `database-backup.yaml`, sous
+  `instanceSidecarConfiguration.resources`.
+
+Vérifier ce qui est appliqué :
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.spec.resources}{"\n"}'
+```
+
+### Accès des DBA aux données
+
+CloudNativePG n'a pas d'interface pour voir les données. Les solutions ci-dessous se connectent aux
+**secondaires** (`rhbk-db-ro`) : les DBA ne chargent pas le primaire, et ne peuvent rien y modifier.
+
+| Besoin | Solution | Ce qui est ouvert sur le réseau |
+|---|---|---|
+| Consulter les données | **A.** pgAdmin dans le cluster, ouvert dans un navigateur. **Solution conseillée** : rien à connaître d'OpenShift | une page Web, pour les adresses des DBA |
+| Brancher un outil existant, hors du cluster (DBeaver, supervision, rapports) | **B.** un Service `LoadBalancer` sur les secondaires | la base elle-même, pour des adresses précises |
+| Dépanner, pour l'équipe qui gère OpenShift | **C.** `oc port-forward` depuis son poste | rien |
+
+> **Attention** : un accès depuis l'extérieur expose des **données sensibles** (comptes, adresses,
+> empreintes des mots de passe, clés et secrets des applications). Les lire suffit pour nuire. Les accès A
+> et B doivent être validés par l'équipe sécurité.
+
+Règles à respecter :
+
+- **Ne jamais exposer `rhbk-db-rw`**, ni donner le compte de Keycloak (`DBUSER`) à une personne ou à un
+  outil : il peut tout modifier et tout supprimer. Utiliser le compte de lecture ci-dessous.
+- **Ne jamais modifier les tables de Keycloak en SQL** : Keycloak ne le voit pas (caches) et peut ne
+  plus fonctionner. Passer par sa console ou son API d'administration.
+- Autoriser les seules adresses nécessaires, et toujours chiffrer (`sslmode=require` au minimum).
+- Les exports faits depuis un outil sont aussi sensibles que la base : les limiter, les
+  supprimer après usage.
+
+#### Compte en lecture seule
+
+À créer d'abord, quelle que soit la solution. Les fichiers sont fournis dans `overlays/{instance}/` :
+
+1. **Vault** : une nouvelle entrée, avec un utilisateur (par exemple `dba_lecture`) et un mot de passe.
+2. `dba-account-externalsecret.yaml` : le store, le chemin et les clés de cette entrée.
+3. `patch-dba-account.yaml` : remplacer `CHANGEME_DBA_USER` par **le même utilisateur** que dans Vault.
+4. Dans `kustomization.yaml`, enlever le `# ` devant `- dba-account-externalsecret.yaml` et devant
+   `- path: patch-dba-account.yaml`.
+5. Pousser et synchroniser. La base ne redémarre pas.
+
+Vérifier que le compte est créé. Attendu : il apparaît dans `reconciled`.
+
+```bash
+oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.managedRolesStatus.byStatus}{"\n"}'
+```
+
+Puis l'autoriser à se connecter à la base, **une seule fois** : CloudNativePG réserve la connexion au
+propriétaire. Adapter `dba_lecture`. Attendu : `GRANT`.
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc exec -n "$NS" "$P" -c postgres -- psql -U postgres -c "grant connect on database \"$DBNAME\" to \"dba_lecture\""
+```
+
+Ce compte lit toutes les tables et les statistiques de PostgreSQL, n'écrit rien, et est limité à 30
+connexions par instance, tous DBA confondus (un onglet de requête de pgAdmin en prend une).
+
+Pour le supprimer : remettre les deux `# ` dans `kustomization.yaml`, pousser, synchroniser, puis le
+retirer de la base (l'enlever de Git ne suffit pas) :
+
+```bash
+P=$(oc get cluster.postgresql.cnpg.io "$DB" -n "$NS" -o jsonpath='{.status.currentPrimary}'); oc exec -n "$NS" "$P" -c postgres -- psql -U postgres -c "revoke connect on database \"$DBNAME\" from \"dba_lecture\"" -c 'drop role "dba_lecture"'
+```
+
+#### A. pgAdmin, dans un navigateur
+
+L'installation et l'usage sont décrits en section 14.
+
+#### B. Outil existant, hors du cluster
+
+Une Route OpenShift ne convient pas : elle est faite pour le Web, pas pour les connexions PostgreSQL
+habituelles. Il faut un Service `LoadBalancer`, donc un répartiteur dans le cluster. Avec MetalLB,
+attendu : au moins une plage d'adresses.
+
+```bash
+oc get ipaddresspools.metallb.io -A
+```
+
+1. `patch-dba-external-service.yaml` (fourni dans `overlays/{instance}/`) : remplacer
+   `CHANGEME_ALLOWED_IP` par l'adresse de la machine de l'outil, une ligne par adresse.
+2. Dans `kustomization.yaml`, enlever le `# ` devant `- path: patch-dba-external-service.yaml`.
+3. Pousser et synchroniser, puis faire ouvrir le port 5432 vers l'adresse obtenue
+   (`EXTERNAL-IP`) sur le pare-feu :
+
+```bash
+oc get svc "$DB-ro-ext" -n "$NS"
+```
+
+`EXTERNAL-IP` reste à `<pending>` : aucun répartiteur ne fournit d'adresse. Si le namespace de la base
+refuse par défaut le trafic entrant, une NetworkPolicy doit aussi autoriser ces adresses.
+
+L'outil se connecte à cette adresse, port 5432, avec le compte en lecture seule et
+`sslmode=require`. **Vérifier ensuite qu'une machine non autorisée est bien refusée.**
+
+La création et la suppression de ce Service ont été testées, mais **pas une connexion à travers un
+répartiteur**, ni le filtre d'adresses : les valider d'abord hors production. Pour le fermer,
+remettre le `# ` dans `kustomization.yaml`, pousser et synchroniser, puis vérifier que le Service a
+disparu.
+
+#### C. Dépannage, avec `oc port-forward`
+
+Pour une personne qui a `oc` et un compte OpenShift.
+
+```bash
+oc port-forward -n "$NS" "svc/$DB-ro" 15432:5432
+```
+
+Laisser ce terminal ouvert, puis se connecter avec l'outil :
+
+| Champ | Valeur |
+|---|---|
+| Hôte, port | `localhost`, `15432` |
+| Base | le nom de la base (`DBNAME`) |
+| Utilisateur, mot de passe | le compte en lecture seule (Vault) |
+| SSL | `require` |
+
+Ou avec `psql` :
+
+```bash
+psql "host=localhost port=15432 dbname=$DBNAME user=dba_lecture sslmode=require"
+```
+
+Les tables de Keycloak sont dans le schéma `public` : par exemple `realm`, `client`, `user_entity`.
+
+La connexion s'arrête avec la commande. `lost connection to pod` s'affiche si l'outil ferme
+brutalement sa connexion ou si le pod redémarre : relancer la commande. La personne a
+besoin, dans le namespace de la base, de lire les pods et les Services et du droit `create` sur
+`pods/portforward`. **Ne pas lui donner `pods/exec`** (inclus dans les rôles `edit` et `admin`) sans le
+vouloir : il donne un accès super-utilisateur à la base, sans mot de passe.
+
+#### À savoir pour les outils
+
+- Un secondaire peut avoir un **léger retard** sur le primaire.
+- Une requête longue peut être annulée (`canceling statement due to conflict with recovery`) : la
+  relancer, ou la découper.
+- Après une bascule, une connexion déjà ouverte peut se retrouver sur le nouveau primaire : c'est le
+  compte en lecture seule qui garantit que l'outil n'écrit rien.
+- Les tables de Keycloak changent d'une version à l'autre : un rapport en SQL est à revérifier après
+  chaque montée de version.
+
 ### Sauvegarde immédiate (avant une montée de version de RHBK, par exemple)
 
 ```bash
@@ -1072,6 +1287,8 @@ Attendu : `True`.
 ### À ne jamais faire
 
 - `oc delete cluster.postgresql.cnpg.io …` sur la base en service : **supprime aussi les volumes**.
+- Exposer `rhbk-db-rw` hors du cluster, ou donner le compte de Keycloak à un outil (« Accès des DBA aux
+  données », ci-dessus).
 - Retirer l'annotation `Prune=false,Delete=false` du Cluster : ArgoCD pourrait alors supprimer la
   base.
 - Modifier à la main (`oc patch`, `oc edit`) une ressource gérée par ArgoCD : passer par Git.
@@ -1089,6 +1306,8 @@ Attendu : `True`.
 | Coupure de plusieurs minutes en ajoutant les sauvegardes | le primaire sans archivage est redémarré sur place, sans bascule | activer les sauvegardes dès la création |
 | Après une bascule, Keycloak reste `0/1`, `acquisition timeout` dans ses logs | pool de connexions saturé | `poolMaxSize: 20` ; en urgence, redémarrer ses pods |
 | Keycloak ne joint pas la base (`Connection refused`, délai dépassé, `UnknownHost`) | adresse incomplète, ou NetworkPolicy du namespace de la base | adresse `rhbk-db-rw.<namespace de la base>.svc` ; `networkpolicy-allow-keycloak.yaml` (section 8.3) |
+| `too many connections for role` avec le compte des DBA | plus de 30 connexions ouvertes sur la même instance | fermer les onglets de requête inutiles, ou augmenter `connectionLimit` dans `patch-dba-account.yaml` |
+| `permission denied for database` avec le compte des DBA | CloudNativePG réserve la connexion au propriétaire de la base | `grant connect` (section 11, « Compte en lecture seule ») |
 | `password authentication failed` dans les logs de Keycloak | Secret `keycloak-db` différent de `rhbk-db-app` | même entrée Vault des deux côtés ; forcer la mise à jour (section 11, « Changer le mot de passe ») |
 | `migrate.sh` ou `old-db.sh` : `Secret old-db-account not found` | compte de migration absent ou déjà supprimé | le recréer (section 8.1) |
 | `barman-cloud` refusé par OpenShift (SCC) | UID fixe dans le manifeste officiel | correctif de la section 5 |
@@ -1144,6 +1363,8 @@ les décrit une par une.
 | 6.4, 6.5 Base et sauvegarde quotidienne, communes | `depot-base-de-donnees/base/database/` (rien à remplir) |
 | 6.6 Overlay et Application de la base | `depot-base-de-donnees/overlays/{instance}/kustomization.yaml`, `depot-base-de-donnees/argocd/rhbk-db-{instance}.yaml` |
 | 8.3 Branchement de Keycloak | `depot-keycloak/overlays/CHANGEME_ENV/` (`keycloak-db-externalsecret.yaml`, `patch-keycloak-db.yaml`, `kustomization-example.yaml`) |
+| 11. Accès des DBA, facultatif | `depot-base-de-donnees/overlays/{instance}/` : `dba-account-externalsecret.yaml`, `patch-dba-account.yaml`, `patch-dba-external-service.yaml` |
+| 14. pgAdmin, facultatif | `depot-pgadmin/` (`base/`, `overlays/{instance}/`, `argocd/pgadmin-{instance}.yaml`) |
 | 8.3 Réseau, si besoin | `depot-base-de-donnees/overlays/{instance}/networkpolicy-allow-keycloak.yaml` |
 
 Les scripts de `tools/ha-db/` se lancent depuis un poste, hors de Git, depuis le dossier qui contient
@@ -1181,3 +1402,151 @@ opérateurs. Pour les nouveaux types de la base, vérifier (adapter le nom du co
 ```bash
 oc auth can-i create clusters.postgresql.cnpg.io -n "$NS" --as=system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller
 ```
+
+---
+
+## 14. pgAdmin : consulter la base depuis un navigateur
+
+Facultatif. pgAdmin est une application Web pour PostgreSQL : les DBA ouvrent une page, se connectent,
+et voient les tables. Rien à installer sur leur poste.
+
+```
+Navigateur du DBA → Route HTTPS → pgAdmin → rhbk-db-ro → secondaires
+```
+
+- pgAdmin a **son propre namespace**, son dossier Git et son Application : on peut l'arrêter ou le
+  supprimer sans toucher à la base.
+- Il ne peut joindre **que la base** (NetworkPolicy), et se connecte avec le **compte en lecture
+  seule**.
+- C'est un outil communautaire, non supporté par Red Hat. Suivre ses nouvelles versions, pour les
+  correctifs de sécurité.
+
+### 14.1 Préparer
+
+1. **Compte en lecture seule** de la base, avec son `grant connect` (section 11).
+2. **Namespace** de pgAdmin, par exemple `pgadmin-{instance}`, créé comme les autres et géré par
+   ArgoCD.
+3. **Vault** : une entrée avec le mot de passe du premier compte de pgAdmin.
+4. **Image** pgAdmin 9.20, à copier dans Quay (organisation `dpage`, à créer), en gardant son
+   empreinte. Depuis un poste qui accède à Internet et à Quay, connecté comme en section 3.3 :
+
+```bash
+oc image mirror -a "$REGISTRY_AUTH" --keep-manifest-list=true --filter-by-os='.*' "docker.io/dpage/pgadmin4@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077=$REG/dpage/pgadmin4:9.20"
+```
+
+Vérifier. Attendu : `OK`.
+
+```bash
+oc image info -a "$REGISTRY_AUTH" --filter-by-os=linux/amd64 "$REG/dpage/pgadmin4@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077" >/dev/null && echo OK
+```
+
+Pas de miroir à créer pour cette image : l'overlay donne directement son adresse dans Quay.
+
+### 14.2 Remplir les fichiers
+
+Dans `gitops/depot-pgadmin/`, même organisation que la base : `base/` est commun, **rien à y
+remplir**. Les valeurs sont dans `overlays/{instance}/` :
+
+| Fichier | Valeurs |
+|---|---|
+| `kustomization.yaml` | `CHANGEME_PGADMIN_NAMESPACE` ; `CHANGEME_REGISTRY` (valeur de `REG`) ; `CHANGEME_ADMIN_EMAIL`, identifiant du premier compte, en forme d'adresse mail ; `CHANGEME_BLOCK_STORAGECLASS` ; `CHANGEME_PGADMIN_HOST`, nom de la page sans `https://` ; `CHANGEME_DBA_NETWORKS`, adresses des DBA séparées par des espaces |
+| `servers.json` | `CHANGEME_DBNAME` ; `CHANGEME_DBA_USER`, le compte en lecture seule (deux fois) |
+| `pgadmin-admin-externalsecret.yaml` | le store, le chemin et la clé de l'entrée Vault |
+
+Créer ensuite l'Application (exemple : `argocd/pgadmin-{instance}.yaml`). Son projet doit autoriser,
+dans ce namespace : `Deployment`, `Service`, `PersistentVolumeClaim`, `ConfigMap`, `Route`,
+`NetworkPolicy` et `ExternalSecret`.
+
+Contrôler, depuis le dossier qui contient `overlays/`. Attendu : aucune ligne.
+
+```bash
+oc kustomize overlays/{instance} | grep CHANGEME
+```
+
+Pousser et synchroniser, puis attendre le démarrage (adapter le namespace) :
+
+```bash
+oc rollout status deployment/pgadmin -n pgadmin-{instance} --timeout=300s
+```
+
+Si le namespace de la base refuse par défaut le trafic entrant, y autoriser celui de pgAdmin : copier
+`networkpolicy-allow-keycloak.yaml` (section 8.3) sous un autre nom, changer son `metadata.name`, et
+mettre le namespace de pgAdmin.
+
+### 14.3 Première connexion et comptes des DBA
+
+1. Ouvrir `https://<nom de la page>`, avec `CHANGEME_ADMIN_EMAIL` et le mot de passe de Vault.
+2. Changer ce mot de passe dans pgAdmin. Celui de Vault ne sert qu'au tout premier démarrage.
+3. Créer **un compte par DBA**, avec le rôle `User`, dans la gestion des utilisateurs (*User Management*). Ne
+   pas partager un compte : on ne saurait plus qui s'est connecté.
+
+Ou utiliser les comptes de l'entreprise (14.5).
+
+### 14.4 Utiliser pgAdmin
+
+1. Se connecter, puis ouvrir **Servers → Keycloak {instance} (lecture seule)**.
+2. Saisir le mot de passe du **compte en lecture seule de la base**. Il est demandé à chaque session, et
+   n'est jamais enregistré.
+3. Les tables sont dans **Databases → la base → Schemas → public → Tables**. Pour lancer une
+   requête : **Tools → Query Tool**.
+
+Il y a donc deux mots de passe : celui de pgAdmin, propre à chaque DBA, et celui de la base, commun.
+
+Toute écriture est refusée (`cannot execute … in a read-only transaction`). La session se ferme après
+30 minutes sans activité. Après 3 mots de passe faux, un compte local est bloqué : l'administrateur de
+pgAdmin le débloque.
+
+La liste des bases vient de `servers.json` et est rechargée à chaque démarrage : un serveur ajouté à la main
+par l'administrateur disparaît, il faut l'ajouter dans Git. Pour une autre base, ajouter une entrée
+`"2"` dans ce fichier, et son namespace dans la NetworkPolicy.
+
+### 14.5 Facultatif : comptes de l'entreprise (LDAP, Active Directory)
+
+Les DBA se connectent alors avec leur compte habituel, et un départ de l'entreprise ferme aussi cet accès.
+**Ne pas utiliser ce Keycloak pour se connecter à pgAdmin** : s'il est en panne, les DBA n'auraient plus
+accès au moment où ils en ont besoin.
+
+1. `ldap.yaml` : l'entrée Vault du compte qui lit l'annuaire, l'adresse IP de l'annuaire, et le certificat
+   de son autorité (`CHANGEME_LDAP_CA`, texte entre les lignes `BEGIN` et `END`, avec les mêmes
+   espaces au début de chaque ligne).
+2. `patch-ldap.yaml` : l'adresse de l'annuaire, le compte qui le lit, l'endroit où chercher, et **le
+   groupe des DBA**. Sans ce groupe, tous les comptes de l'annuaire pourraient entrer.
+3. Dans `kustomization.yaml`, enlever le `# ` devant `- ldap.yaml` et devant
+   `- path: patch-ldap.yaml`. Pousser et synchroniser.
+4. Vérifier qu'un DBA peut se connecter, **et qu'une personne hors du groupe est refusée**.
+
+Les comptes locaux restent utilisables, même si l'annuaire est en panne.
+
+### 14.6 Vérifier la sécurité
+
+| Contrôle | Attendu |
+|---|---|
+| Ouvrir la page depuis une adresse non autorisée | connexion fermée, aucune page |
+| Dans le Query Tool : `select current_user, pg_is_in_recovery()` | le compte en lecture seule, et `true` (secondaire) |
+| Dans le Query Tool : `create table essai (id int)` | refusé |
+
+Si les DBA passent par un proxy ou un VPN, l'adresse à autoriser est celle que voit le routeur
+d'OpenShift. Les connexions et les adresses sont dans les logs du pod :
+
+```bash
+oc logs -n pgadmin-{instance} deployment/pgadmin --tail=50
+```
+
+Le certificat entre le routeur et pgAdmin est renouvelé par OpenShift, mais pgAdmin ne le relit qu'au
+démarrage. **Le redémarrer au moins tous les 6 mois**, par exemple lors de sa mise à jour :
+
+```bash
+oc rollout restart deployment/pgadmin -n pgadmin-{instance}
+```
+
+### 14.7 Mettre à jour, supprimer
+
+- **Mettre à jour** : copier la nouvelle image dans Quay, puis changer son empreinte dans
+  `base/deployment.yaml`.
+- **Supprimer** : supprimer l'Application avec ses ressources, puis le volume, qu'ArgoCD garde
+  volontairement (`oc delete pvc pgadmin`), puis le compte de la base (section 11).
+
+Testé sur le cluster de démonstration : démarrage sans droit particulier, filtre d'adresses,
+isolement réseau, lecture, refus d'écriture, compte supplémentaire, redémarrage, et LDAPS avec un annuaire
+OpenLDAP. **Pas testé** : Active Directory, le filtre par groupe `memberOf`, et la lecture des secrets de
+pgAdmin dans Vault.

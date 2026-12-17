@@ -75,6 +75,7 @@ copie a aussi été testée en local de PostgreSQL 13 vers 18.
 | Image PostgreSQL communautaire (Debian) | Les correctifs de sécurité dépendent du projet | Suivre les nouvelles images, les copier dans Quay, mettre à jour (section 11) |
 | Cluster sans accès à Internet | Une image copiée sans son empreinte n'est pas trouvée | Copier les images comme à la section 3.3 ; le parcours complet en mode déconnecté n'a pas été testé |
 | Migration depuis la VM | Les connexions à Keycloak échouent pendant la copie ; le `pg_hba.conf` ou le pare-feu de la VM peuvent refuser le pod de migration | Fenêtre de maintenance ; tester l'accès avec le compte de migration avant (section 8.1) ; retour arrière prêt (section 9) |
+| Accès des DBA et de leurs outils aux données | Données sensibles (comptes, empreintes des mots de passe) lisibles hors de Keycloak ; base joignable hors du cluster si un accès permanent est ouvert | Compte en lecture seule, sur les secondaires ; page pgAdmin limitée aux adresses des DBA, un compte par personne (section 14) ; accès validé par l'équipe sécurité (section 11) |
 | Perte des deux secondaires | Les écritures attendent, plutôt que de risquer une perte de données | Choix assumé ; surveiller l'état de la base |
 | Seulement 3 workers | Après la perte définitive d'un nœud, la 3e instance reste en attente | Un 4e worker est recommandé |
 | Sauvegardes dans le cluster | Perdues avec le cluster | Bucket S3 **hors** du cluster |

@@ -1,0 +1,22 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: pgadmin
+  annotations:
+    # Addresses allowed to open the page, separated by spaces (replaced by the overlay).
+    haproxy.router.openshift.io/ip_whitelist: CHANGEME_DBA_NETWORKS
+    # The router replaces X-Forwarded-For: a client cannot forge its address.
+    haproxy.router.openshift.io/set-forwarded-headers: replace
+    # Long queries.
+    haproxy.router.openshift.io/timeout: 5m
+spec:
+  host: CHANGEME_PGADMIN_HOST
+  to:
+    kind: Service
+    name: pgadmin
+  port:
+    targetPort: https
+  tls:
+    # Public certificate: the default one of the router.
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect

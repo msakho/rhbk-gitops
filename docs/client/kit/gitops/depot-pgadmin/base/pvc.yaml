@@ -1,0 +1,15 @@
+# Accounts and preferences of pgAdmin (no data of the database).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgadmin
+  annotations:
+    # ArgoCD never deletes it: the accounts of pgAdmin would be lost.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: CHANGEME_BLOCK_STORAGECLASS
+  resources:
+    requests:
+      storage: 1Gi

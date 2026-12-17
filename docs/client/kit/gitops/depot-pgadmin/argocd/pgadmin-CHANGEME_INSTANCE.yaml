@@ -1,0 +1,19 @@
+# pgAdmin, in its own Application. Example: create it the same way as the other Applications.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pgadmin-CHANGEME_INSTANCE
+  namespace: openshift-gitops          # namespace of ArgoCD
+spec:
+  project: CHANGEME_ARGOCD_PROJECT     # must allow the types of section 14 of the guide
+  source:
+    repoURL: CHANGEME_DATABASE_REPO_URL
+    targetRevision: main               # branch
+    path: pgadmin/overlays/CHANGEME_INSTANCE    # folder of the overlay in the repository
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: CHANGEME_PGADMIN_NAMESPACE
+  syncPolicy:
+    # Manual sync: review the differences, then Sync.
+    syncOptions:
+      - SkipDryRunOnMissingResource=true

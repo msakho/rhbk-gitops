@@ -13,9 +13,15 @@ resources:
   - ../../base/database
   # Only if the namespaces are isolated by NetworkPolicies (guide, section 8.3):
   # - networkpolicy-allow-keycloak.yaml
+  # Only for the read-only account of the DBAs (guide, section 11):
+  # - dba-account-externalsecret.yaml
 
 # Values of this instance, in place of the CHANGEME values of base/database/cluster.yaml.
 patches:
+  # Only for the read-only account of the DBAs (guide, section 11):
+  # - path: patch-dba-account.yaml
+  # Only to open the standbys to tools outside the cluster (guide, section 11):
+  # - path: patch-dba-external-service.yaml
   - target:
       kind: Cluster
       name: rhbk-db

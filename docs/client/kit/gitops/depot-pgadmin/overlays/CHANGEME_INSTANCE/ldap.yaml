@@ -1,0 +1,54 @@
+# OPTIONAL: what pgAdmin needs to use the directory of the company (LDAP, guide, section 14), with
+# patch-ldap.yaml.
+# Password of the account pgAdmin uses to search the directory. It must not contain
+# a quote (') or a backslash (\).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pgadmin-ldap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: CHANGEME_SECRET_STORE
+  target:
+    name: pgadmin-ldap
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: password
+      remoteRef:
+        key: CHANGEME_VAULT_PATH_LDAP
+        property: CHANGEME_VAULT_KEY_LDAP_PASSWORD
+---
+# Lets pgAdmin reach the directory, one ipBlock per server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pgadmin-ldap
+spec:
+  podSelector:
+    matchLabels:
+      app: pgadmin
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: CHANGEME_LDAP_IP/32
+      ports:
+        - protocol: TCP
+          port: 636
+---
+# Certificate of the authority that signed the one of the directory (public, not a secret).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgadmin-ldap-ca
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    CHANGEME_LDAP_CA
+    -----END CERTIFICATE-----

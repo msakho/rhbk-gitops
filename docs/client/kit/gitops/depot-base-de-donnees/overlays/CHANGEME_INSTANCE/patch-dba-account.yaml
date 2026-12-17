@@ -1,0 +1,22 @@
+# OPTIONAL: read-only account for the DBAs and their tools (guide, section 11). CloudNativePG creates
+# it with the password of Secret rhbk-db-dba (dba-account-externalsecret.yaml). Once created, it
+# still needs "grant connect" on the database (command in the guide).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: rhbk-db
+spec:
+  managed:
+    roles:
+      - name: CHANGEME_DBA_USER      # same as the user in the Vault entry
+        ensure: present
+        login: true
+        # Reads all the tables and the statistics of PostgreSQL, writes nothing.
+        inRoles:
+          - pg_read_all_data
+          - pg_monitor
+        # Per instance, all DBAs together (each query tab of pgAdmin takes one): keeps enough
+        # connections for Keycloak (2 pods x 20, limit of the database 100).
+        connectionLimit: 30
+        passwordSecret:
+          name: rhbk-db-dba

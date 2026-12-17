@@ -1,0 +1,48 @@
+# OPTIONAL: the DBAs log in with their account of the company (LDAP or Active Directory). Text values
+# keep their two levels of quotes: "'value'".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgadmin
+spec:
+  template:
+    spec:
+      containers:
+        - name: pgadmin
+          env:
+            # Local accounts first: in the other order, nobody can log in when the directory is down.
+            - name: PGADMIN_CONFIG_AUTHENTICATION_SOURCES
+              value: "['internal', 'ldap']"
+            # The account of pgAdmin is created at the first login.
+            - name: PGADMIN_CONFIG_LDAP_AUTO_CREATE_USER
+              value: "True"
+            - name: PGADMIN_CONFIG_LDAP_SERVER_URI
+              value: "'ldaps://CHANGEME_LDAP_HOST:636'"
+            - name: PGADMIN_CONFIG_LDAP_CA_CERT_FILE
+              value: "'/ldap-ca/ca.crt'"
+            # Account used to search the directory.
+            - name: PGADMIN_CONFIG_LDAP_BIND_USER
+              value: "'CHANGEME_LDAP_BIND_DN'"
+            - name: LDAP_BIND_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pgadmin-ldap
+                  key: password
+            - name: PGADMIN_CONFIG_LDAP_BIND_PASSWORD
+              value: "'$(LDAP_BIND_PASSWORD)'"
+            - name: PGADMIN_CONFIG_LDAP_SEARCH_BASE_DN
+              value: "'CHANGEME_LDAP_BASE_DN'"
+            # Attribute typed by the DBA: sAMAccountName for Active Directory, often uid elsewhere.
+            - name: PGADMIN_CONFIG_LDAP_USERNAME_ATTRIBUTE
+              value: "'sAMAccountName'"
+            # ONLY the group of the DBAs: without it, the whole directory could log in.
+            - name: PGADMIN_CONFIG_LDAP_SEARCH_FILTER
+              value: "'(memberOf=CHANGEME_LDAP_DBA_GROUP_DN)'"
+          volumeMounts:
+            - name: ldap-ca
+              mountPath: /ldap-ca
+              readOnly: true
+      volumes:
+        - name: ldap-ca
+          configMap:
+            name: pgadmin-ldap-ca

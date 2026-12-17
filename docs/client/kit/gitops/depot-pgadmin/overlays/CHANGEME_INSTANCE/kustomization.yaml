@@ -1,0 +1,67 @@
+# pgAdmin for the DBAs of one instance (CHANGEME_INSTANCE), in its own namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: CHANGEME_PGADMIN_NAMESPACE
+resources:
+  - ../../base
+  # Password of the first account of pgAdmin, from Vault.
+  - pgadmin-admin-externalsecret.yaml
+  # Only to log in with the accounts of the company (LDAP, guide, section 14):
+  # - ldap.yaml
+
+# Copy of the image in the internal registry, same digest.
+images:
+  - name: docker.io/dpage/pgadmin4
+    newName: CHANGEME_REGISTRY/dpage/pgadmin4
+
+# Databases offered to the DBAs.
+configMapGenerator:
+  - name: pgadmin-servers
+    files:
+      - servers.json
+
+# Values of this instance, in place of the CHANGEME values of the base.
+patches:
+  # Only to log in with the accounts of the company (LDAP, guide, section 14):
+  # - path: patch-ldap.yaml
+  # Login of the first account (form of a mail address)
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: pgadmin
+      spec:
+        template:
+          spec:
+            containers:
+              - name: pgadmin
+                env:
+                  - name: PGADMIN_DEFAULT_EMAIL
+                    value: CHANGEME_ADMIN_EMAIL
+  - target:
+      kind: PersistentVolumeClaim
+      name: pgadmin
+    patch: |-
+      - op: replace
+        path: /spec/storageClassName
+        value: CHANGEME_BLOCK_STORAGECLASS
+  - target:
+      kind: Route
+      name: pgadmin
+    patch: |-
+      # Name of the page, without https://
+      - op: replace
+        path: /spec/host
+        value: CHANGEME_PGADMIN_HOST
+      # Addresses of the DBAs, separated by spaces: "10.1.2.0/24 10.1.3.15"
+      - op: replace
+        path: /metadata/annotations/haproxy.router.openshift.io~1ip_whitelist
+        value: CHANGEME_DBA_NETWORKS
+  - target:
+      kind: NetworkPolicy
+      name: pgadmin
+    patch: |-
+      # Namespace of the database
+      - op: replace
+        path: /spec/egress/0/to/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        value: CHANGEME_DATABASE_NAMESPACE

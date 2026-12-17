@@ -36,7 +36,10 @@ if [ -n "$INSTANCE" ]; then
   B=$A/gitops/depot-base-de-donnees
   mv "$B/overlays/CHANGEME_INSTANCE" "$B/overlays/$INSTANCE"
   mv "$B/argocd/rhbk-db-CHANGEME_INSTANCE.yaml" "$B/argocd/rhbk-db-$INSTANCE.yaml"
-  find "$A/gitops" "$A/tools/ha-db/env.example.sh" -type f ! -name manifest.yaml -exec sed -i.bak \
+  G=$A/gitops/depot-pgadmin
+  mv "$G/overlays/CHANGEME_INSTANCE" "$G/overlays/$INSTANCE"
+  mv "$G/argocd/pgadmin-CHANGEME_INSTANCE.yaml" "$G/argocd/pgadmin-$INSTANCE.yaml"
+  find "$A/gitops" "$A/tools/ha-db/env.example.sh" -type f ! -name manifest.yaml ! -path '*/depot-pgadmin/base/*' -exec sed -i.bak \
     -e "s#CHANGEME_INSTANCE#$INSTANCE#g" -e "s#CHANGEME_NAMESPACE#$NAMESPACE#g" \
     -e "s#CHANGEME_DATABASE_NAMESPACE#$NAMESPACE#g" {} +
   sed -i.bak -E "s#^export NS=rhbk-db +#export NS=$NAMESPACE   #" "$A/tools/ha-db/env.example.sh"

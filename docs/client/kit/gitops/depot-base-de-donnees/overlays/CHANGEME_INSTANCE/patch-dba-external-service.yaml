@@ -1,0 +1,23 @@
+# OPTIONAL: permanent access to the STANDBYS from outside the cluster, for tools (guide, section 11).
+# Exposes the database on the network, to the listed addresses. Give the tools the read-only account.
+# Needs a load balancer in the cluster (MetalLB for example).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: rhbk-db
+spec:
+  managed:
+    services:
+      additional:
+        - selectorType: ro           # the standbys; never "rw" for a tool that only reads
+          updateStrategy: patch
+          serviceTemplate:
+            metadata:
+              name: rhbk-db-ro-ext
+            spec:
+              type: LoadBalancer
+              # No port opened on the nodes: it would bypass the list of addresses below.
+              allocateLoadBalancerNodePorts: false
+              # Addresses allowed to connect, one line each (a.b.c.d/32 for one machine).
+              loadBalancerSourceRanges:
+                - CHANGEME_ALLOWED_IP/32

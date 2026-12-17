@@ -10,9 +10,10 @@ dossier). Les numéros de section sont ceux du document.
 | `tools/ha-db/` | scripts appelés par le document, lancés depuis un poste, depuis le dossier qui contient `tools/` |
 | `gitops/depot-operateurs/` | opérateur CloudNativePG et plugin de sauvegarde, à mettre dans le dépôt Git des opérateurs (sections 4 et 5) |
 | `gitops/depot-base-de-donnees/` | la base, **séparée de Keycloak** : `base/database`, commun à toutes les instances, et un overlay par instance ; à mettre dans le dépôt (ou le dossier) dédié à la base, avec sa propre Application ArgoCD (section 6) |
+| `gitops/depot-pgadmin/` | facultatif : pgAdmin, pour que les DBA consultent la base depuis un navigateur (section 14) |
 | `gitops/depot-keycloak/` | le branchement de Keycloak sur la nouvelle base, à ajouter à l'overlay de Keycloak le jour de la migration (section 8.3) |
 
-Les noms `depot-operateurs`, `depot-base-de-donnees`, `depot-keycloak` et `CHANGEME_ENV` sont
+Les noms `depot-operateurs`, `depot-base-de-donnees`, `depot-pgadmin`, `depot-keycloak` et `CHANGEME_ENV` sont
 génériques : les adapter à l'organisation des dépôts existants.
 
 ## Scripts (`tools/ha-db/`)
@@ -37,7 +38,7 @@ grep -rn CHANGEME gitops
 
 <!-- prefilled -->
 
-Les `CHANGEME` de `depot-base-de-donnees/base/database/cluster.yaml` et de
+Les `CHANGEME` de `depot-base-de-donnees/base/database/cluster.yaml`, de `depot-pgadmin/base/` et de
 `cnpg-barman-plugin/base/kustomization.yaml` **restent en place** : chaque overlay les remplace par un
 patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
 
@@ -55,6 +56,13 @@ patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
 | `CHANGEME_DATABASE_REPO_URL`, `CHANGEME_ARGOCD_PROJECT` | `depot-base-de-donnees/argocd/rhbk-db-CHANGEME_INSTANCE.yaml` (exemple d'Application) | 6.6, 13 |
 | `CHANGEME_DATABASE_NAMESPACE`, `CHANGEME_DBNAME` | `depot-keycloak/overlays/CHANGEME_ENV/patch-keycloak-db.yaml` | 8.3 |
 | `CHANGEME_KEYCLOAK_NAMESPACE` | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/networkpolicy-allow-keycloak.yaml` (si besoin) | 8.3 |
+| `CHANGEME_SECRET_STORE`, `CHANGEME_VAULT_PATH_DBA`, `CHANGEME_VAULT_KEY_DBA_*` (compte de lecture des DBA dans Vault) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/dba-account-externalsecret.yaml` (facultatif) | 11 |
+| `CHANGEME_DBA_USER` (utilisateur de ce compte) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/patch-dba-account.yaml` (facultatif) | 11 |
+| `CHANGEME_ALLOWED_IP` (adresses autorisées) | `depot-base-de-donnees/overlays/CHANGEME_INSTANCE/patch-dba-external-service.yaml` (facultatif) | 11 |
+| `CHANGEME_PGADMIN_NAMESPACE`, `CHANGEME_REGISTRY` (valeur de `REG`), `CHANGEME_ADMIN_EMAIL`, `CHANGEME_PGADMIN_HOST`, `CHANGEME_DBA_NETWORKS`, `CHANGEME_BLOCK_STORAGECLASS` | `depot-pgadmin/overlays/CHANGEME_INSTANCE/kustomization.yaml` (facultatif) | 14.2 |
+| `CHANGEME_DBNAME`, `CHANGEME_DBA_USER` | `depot-pgadmin/overlays/CHANGEME_INSTANCE/servers.json` (facultatif) | 14.2 |
+| `CHANGEME_VAULT_PATH_PGADMIN`, `CHANGEME_VAULT_KEY_PGADMIN_PASSWORD` | `depot-pgadmin/overlays/CHANGEME_INSTANCE/pgadmin-admin-externalsecret.yaml` (facultatif) | 14.2 |
+| `CHANGEME_LDAP_*`, `CHANGEME_VAULT_*_LDAP*` | `depot-pgadmin/overlays/CHANGEME_INSTANCE/ldap.yaml`, `patch-ldap.yaml` (facultatif) | 14.5 |
 | `CHANGEME_INSTANCE` (nom court de l'instance : minuscules, chiffres, tirets) | nom du dossier de l'overlay de la base, nom de l'ObjectStore et de son Secret, dossier dans le bucket S3, nom de l'Application | 6 |
 | `CHANGEME_ENV` (nom du dossier) | l'overlay de Keycloak | 8.3 |
 
@@ -74,6 +82,9 @@ patch. Ne pas faire de « rechercher-remplacer » sur tout le dossier.
   Keycloak qu'à la section 8.3, dans un changement préparé à l'avance. Voir
   `kustomization-example.yaml`. Pour un Keycloak déployé pour la première fois, mettre ces valeurs
   directement dans sa ressource Keycloak.
+- **Accès des DBA** (facultatif, section 11) : `dba-account-externalsecret.yaml` et
+  `patch-dba-account.yaml` créent un compte en lecture seule ; `patch-dba-external-service.yaml` ouvre
+  les secondaires à des outils hors du cluster. Ils sont en commentaire dans `kustomization.yaml`.
 - **Plusieurs instances** : un namespace, un overlay, une entrée Vault, un dossier S3 et une
   Application par instance (section 6.8). `base/database` est partagé : le modifier change toutes
   les instances.

@@ -1,0 +1,118 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgadmin
+spec:
+  # pgAdmin runs with a single pod (sessions and accounts are on its volume).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pgadmin
+  template:
+    metadata:
+      labels:
+        app: pgadmin
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pgadmin
+          # pgAdmin 9.20, pinned by digest (amd64 + arm64). Registry replaced by the overlay.
+          image: docker.io/dpage/pgadmin4@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: https
+              containerPort: 8443
+          env:
+            # First account, administrator of pgAdmin: created at the first start only.
+            - name: PGADMIN_DEFAULT_EMAIL
+              value: CHANGEME_ADMIN_EMAIL
+            - name: PGADMIN_DEFAULT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pgadmin-admin
+                  key: password
+            - name: PGADMIN_ENABLE_TLS
+              value: "true"
+            - name: PGADMIN_LISTEN_PORT
+              value: "8443"
+            # No mail server in the pod.
+            - name: PGADMIN_DISABLE_POSTFIX
+              value: "true"
+            # List of the databases: the one of Git, at each start.
+            - name: PGADMIN_SERVER_JSON_FILE
+              value: /config/servers.json
+            - name: PGADMIN_REPLACE_SERVERS_ON_STARTUP
+              value: "True"
+            # The password of the database is asked at each connection, never stored.
+            - name: PGADMIN_CONFIG_ALLOW_SAVE_PASSWORD
+              value: "False"
+            - name: PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED
+              value: "False"
+            # Logged out after 30 minutes without activity (seconds).
+            - name: PGADMIN_CONFIG_USER_INACTIVITY_TIMEOUT
+              value: "1800"
+            # Accepts internal mail domains (.local, .lan...).
+            - name: PGADMIN_CONFIG_GLOBALLY_DELIVERABLE
+              value: "False"
+            - name: PGADMIN_CONFIG_ALLOW_SPECIAL_EMAIL_DOMAINS
+              value: "['local']"
+            # Cluster without Internet access: no search for new versions.
+            - name: PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED
+              value: "False"
+          readinessProbe:
+            httpGet:
+              path: /misc/ping
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /misc/ping
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 120
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/pgadmin
+            - name: servers
+              mountPath: /config
+              readOnly: true
+            - name: tls
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: pgadmin
+        - name: servers
+          configMap:
+            name: pgadmin-servers
+        - name: tls
+          secret:
+            secretName: pgadmin-tls
+            items:
+              - key: tls.crt
+                path: server.cert
+              - key: tls.key
+                path: server.key
